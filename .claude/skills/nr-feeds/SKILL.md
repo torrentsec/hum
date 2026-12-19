@@ -94,3 +94,27 @@ the boundary. Built by packages/geo into `stanox-london.json`.
 
 `delaySec = timetable_variation * 60`, signed (`EARLY` → negative). Between reports
 keep the last value; on `OFF ROUTE` hold the train and mark it stale.
+
+## Logging (docs/SPEC.md §14)
+
+nr-ingest adds compacted TRUST rows to its normal `/ingest/nr` batch:
+`[t, trainId, stanox, eventType, actualTs, plannedTs, variation, toc]`. The DO
+writes them to `obs/nr/YYYY/MM/DD/HHmm.ndjson.gz`. No R2 credential on the
+OptiPlex.
+
+## Darwin Push Port (Phase 4, scope addition B4)
+
+- ❓ Via Rail Data Marketplace, over Kafka. Needs Daniel's RDM Darwin registration;
+  ask when B4 starts. Licence: NRE's Darwin terms (OGL-based ❓); the attribution
+  may name the operator (docs/SPEC.md §15 Q9).
+- ❓ `formationLoading` gives per-coach loading (%) for some services only. First
+  measure London coverage per operator over two weekdays; take operator codes from
+  the data, never assume them.
+- Join to the map: Darwin `rid` / `uid` + start date ↔ TRUST activation
+  (`train_uid`, schedule start) ↔ snapshot train. Decision rule: docs/SPEC.md §13.4.
+
+## Station lifts (Phase 4, scope addition B3)
+
+- ❓ Network Rail's live lift and escalator API on Rail Data Marketplace. Needs
+  credentials (ask when B3 starts). Follow its display guidelines exactly. Where a
+  station's lifts are run by TfL, link to the TfL data instead of "no lifts".

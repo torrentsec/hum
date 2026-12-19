@@ -17,10 +17,15 @@ small, trimmed, deterministic, and never contain keys.
   ```sh
   mkdir -p fixtures/raw/seq-northern
   for i in 0 1 2 3 4 5; do
-    curl -sS "https://api.tfl.gov.uk/Mode/tube/Arrivals?count=-1" \
-      -o "fixtures/raw/seq-northern/$(printf %03d $i).json"; sleep 30
+    n=$(printf %03d $i)
+    date -u +%Y-%m-%dT%H:%M:%S.%3NZ > "fixtures/raw/seq-northern/$n.received"
+    curl -sS -D "fixtures/raw/seq-northern/$n.headers" \
+      "https://api.tfl.gov.uk/Mode/tube/Arrivals?count=-1" \
+      -o "fixtures/raw/seq-northern/$n.json"; sleep 30
   done
   ```
+  Keep the `Date` and `Age` headers and the receive time for each frame (§4).
+  Measured on these sequences: whether the CDN rewrites `Date` on a hit (SPEC §5.2).
 - Network Rail: Claude has no NR credentials. Ask Daniel to run
   `docker compose run --rm nr-ingest record --minutes 10` on the home server
   (Phase 3) and copy the JSONL out. The recorder already drops header fields.
@@ -59,8 +64,9 @@ Targets: under 50 KB per fixture file; under 300 KB for a whole-London replay fr
 - Keep real ids (vehicle, NaPTAN, STANOX, headcodes): they are public operational
   data and the engine's joins depend on them.
 - Do not hand-edit values to manufacture an edge case. Derive it in the test
-  (e.g. clock skew: shift `timestamp` by +90 s in the test setup) so the fixture
-  stays a faithful recording.
+  (e.g. clock skew: shift `expectedArrival`, `timestamp` and the frame's `date`
+  together by ±90 s in the test setup, since the engine's offset comes from the
+  HTTP `Date` + `Age`) so the fixture stays a faithful recording.
 
 ## 4. Name and wrap
 
@@ -83,11 +89,21 @@ Wrap the data so a test knows when and how it was captured:
     "trim": "lineId == northern; engine fields only",
     "notes": "Train 123 appears twice (two platforms) at Camden Town."
   },
-  "frames": [{ "t": "2026-12-19T08:15:00Z", "data": [] }]
+  "frames": [
+    {
+      "t": "2026-12-19T08:15:00Z",
+      "receivedAt": "2026-12-19T08:15:00.412Z",
+      "date": "Sat, 19 Dec 2026 08:14:51 GMT",
+      "age": 9,
+      "data": []
+    }
+  ]
 }
 ```
 
-Single polls have one frame; sequences have one frame per poll, in order.
+Single polls have one frame; sequences have one frame per poll, in order. Every
+TfL frame records the response's `Date` and `Age` headers and our receive time:
+the engine's clock offset is computed from them (docs/SPEC.md §5.2).
 
 ## 5. Use in tests
 

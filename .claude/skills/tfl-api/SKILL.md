@@ -1,6 +1,6 @@
 ---
 name: tfl-api
-description: TfL Unified API cheat sheet for Hum (modes, line ids incl. the six Overground lines, Route/Sequence, Arrivals, Timetable, crowding, rate limits, quirks). Load only when writing or debugging code that talks to api.tfl.gov.uk.
+description: TfL Unified API and TfL open-data cheat sheet for Hum (modes, line ids incl. the six Overground lines, Route/Sequence, Arrivals, line status, crowding, lifts, SignalR push, NUMBAT, platform temperatures, quirks). Load only when writing or debugging code that talks to TfL data.
 ---
 
 # TfL Unified API cheat sheet
@@ -48,8 +48,11 @@ work on `/Line/Mode/...`).
 - Prediction fields the engine uses: `id`, `vehicleId`, `naptanId`, `stationName`,
   `lineId`, `platformName`, `direction` (`inbound`/`outbound`, sometimes empty),
   `destinationNaptanId`, `destinationName`, `towards`, `currentLocation`,
-  `timestamp`, `timeToStation` (seconds), `expectedArrival`, `modeName`,
-  `timeToLive`.
+  `timestamp`, `expectedArrival`, `modeName`, `timeToLive`.
+- ✅ `/Mode/{mode}/Arrivals` records have **no `timeToStation`** (0 of 7,223) and a
+  blank or missing `direction` on 6–23 % (tube 457/2,785). `/Line/{ids}/Arrivals`
+  has `timeToStation` on every record. Compute seconds-to-go from
+  `expectedArrival`; take direction from the resolved pattern.
 - Quirks:
   - ✅ Duplicates: 167 `(lineId, vehicleId, naptanId)` groups with more than one
     entry in one tube response. De-dup before picking the soonest stop.
@@ -57,10 +60,19 @@ work on `/Line/Mode/...`).
     for Overground and Elizabeth line. DLR needs the trip-chaining fallback
     (docs/SPEC.md §5.5).
   - ✅ `timestamp` is prediction age, not clock skew (38–58 s old at fetch). Use
-    `expectedArrival` as an absolute time and the HTTP `Date` header for skew.
+    `expectedArrival` as an absolute time and the HTTP `Date` + `Age` headers for
+    skew (❓ whether the CDN rewrites `Date` on a hit: check in Phase 2).
+  - ✅ ETAs jitter: for the same (vehicle, stop) one refresh apart, `expectedArrival`
+    moved p10 −25 s / median 0 / p90 +37 s (2,447 pairs). Smooth before use.
   - ❓ `vehicleId` is a set or trip number: unique within a line, not across lines.
-  - ❓ `currentLocation` (tube) is free text: "At X Platform 2", "Between X and Y",
-    "Approaching X", "Left X". Useful to confirm the previous station.
+  - ✅ `currentLocation` is text on **Tube only**; Overground, Elizabeth and DLR send
+    `""`. Tube classes (2,785 strings, all classified): Between X and Y (963), At X
+    [Platform N] (1,101), At Platform (121), Approaching X [Platform N] (244),
+    Left/Leaving/Departing/Departed X (275), Reversing Between X and Y (10), Near X
+    (1), bare places like "Barking Sidings" / "Woodford Junction" (35), "" (35).
+    Quirks: truncation ("…Kings Cross St. P"), double spaces, "King's Cross" vs
+    "Kings Cross St. Pancras", "&" vs "and", stationName suffixes
+    ("Hammersmith (Dist&Picc Line)") missing from the text. Parser: SPEC §5.9.
   - ❓ Trains waiting at a terminus often have no predictions at all.
 
 ## Line geometry and stop order
@@ -82,12 +94,63 @@ work on `/Line/Mode/...`).
   `timetable.routes[].schedules[].periods[]` with `frequency.lowestFrequency` /
   `highestFrequency` (minutes) per time band. Fetch at build time, not per poll.
 
-## Crowding (station tap)
+## Line status
 
-- ❓ `GET /crowding/{naptan}/Live` → `{ dataAvailable, percentageOfBaseline,
-timeUtc, timeLocal }`. Mostly tube stations; check `dataAvailable`.
-- ❓ `GET /crowding/{naptan}` → typical crowding by day and 15-min band (fallback).
-- Proxied by `GET /crowding/:naptan` on workers/live with a 60 s cache.
+- ✅ `GET /Line/Mode/tube,dlr,overground,elizabeth-line,tram/Status`: 20 lines,
+  18 KB, CDN `max-age=30, s-maxage=60`. Use `lineStatuses[0].statusSeverity`
+  (10 Good Service, 9 Minor Delays, 6 Severe Delays, 4 Planned Closure, …),
+  `statusSeverityDescription`, `reason` (null when good), `validityPeriods`
+  (`isNow`). `lineStatuses[].lineId` is often null: key by the parent `id`. Reason
+  text can say "GOOD SERVICE on the rest of the line" while severity < 10.
+
+## Crowding (station tap, overlays)
+
+- ✅ `GET /crowding/{naptan}/Live` (NaPTAN `940GZZLU…` form works) →
+  `{ dataAvailable, percentageOfBaseline, timeUtc, timeLocal }`. 128 B,
+  `cache-control: no-store`. `percentageOfBaseline` is a **ratio** (0.037 = 3.7 %).
+  Data lagged the request by ≈ 9 min. Which stations have data: ❓ probe once.
+- ✅ `GET /crowding/{naptan}/{Mon|Tue|…|Sun}` → `{ naptan, dayOfWeek, amPeakTimeBand,
+pmPeakTimeBand, isFound, isAlwaysQuiet, timeBands[96] }`, each band
+  `{ timeBand: "HH:MM-HH:MM", percentageOfBaseLine }`: note the **capital L**,
+  unlike Live. 15-min bands from 00:00. 5.4 KB, `no-store`: cache it ourselves.
+- Served by `GET /crowding/:naptan` on workers/live from the DO's own cache.
+
+## Lifts and accessibility
+
+- ✅ `GET /Disruptions/Lifts/v2`: array of `{ stationUniqueId, disruptedLiftUniqueIds:
+[one id "<station>-Lift-<n>"], message }`. 20 records, 6.5 KB. Mixed id formats
+  (`HUB…` and `910G…`), one duplicated lift id, no timestamps, no cache headers,
+  no route structure. `?includeLifts=true` is ignored (identical body).
+- ✅ `GET /StopPoint/{naptan}` returns the **hub** (`HUBKGX`) with the stop as a
+  child; `additionalProperties` with category `Accessibility` (`AccessViaLift`,
+  `LimitedCapacityLift`, `SpecificEntranceRequired`, …, string values) are on the
+  child, not the hub. Cacheable 12 h / 24 h at the CDN.
+- ❓ Lift-route data (which lifts form the step-free route) not found yet.
+
+## Push (SignalR, spike A1)
+
+- ✅ `GET https://push-api.tfl.gov.uk/signalr/hubs/signalr/negotiate?clientProtocol=1.5&connectionData=[{"name":"predictionsroomhub"}]`
+  works anonymously: ASP.NET SignalR 1.5, `TryWebSockets: true`, keep-alive 20 s,
+  disconnect 30 s. The connection token is a credential-like value: never log it.
+- ✅ `GET https://push-api.tfl.gov.uk/signalr/hubs` (CDN-cached 7 days): one hub
+  `predictionsRoomHub`, server methods `AddLineRooms` / `RemoveLineRooms`.
+  ❓ Payload shape (e.g. `[{"LineId":"victoria"}]`) and client event names unverified.
+
+## Open data outside the API
+
+- ✅ NUMBAT: `https://crowding.data.tfl.gov.uk/` is a JS bucket browser; list with
+  `https://s3-eu-west-1.amazonaws.com/crowding.data.tfl.gov.uk/?list-type=2` (505
+  keys, one page). `NUMBAT/NUMBAT 2025/NBT25{MON,TWT,FRI,SAT,SUN}_Outputs.xlsx`,
+  12 MB each. `Link_Loads` (header on row 3): `Link` ("ELEu_BAK_NB>LAMu_BAK_NB@BAK"),
+  `Line`, `Dir` (NB/SB/EB/WB/IB/OB/IR/OR), `Order`, `From NLC`, `From ASC`,
+  `From Station`, `To …`, `Total`, period totals, and 96 quarter-hour columns
+  `0500-0515` … `0445-0500` of **modelled passengers per link**. `Link_Frequencies`:
+  trains per link per slot. 1,214 links incl. DLR, Elizabeth, the six Overground
+  lines and trams. "Typical autumn day". Build time only.
+- ✅ Platform temperatures: London Datastore dataset `epr8d`, CSV
+  `Year,Month,Bakerloo,Central,Jubilee,Northern,Piccadilly,Victoria,Waterloo_and_City,Sub-surface_lines`
+  (+3 empty columns, CRLF), 2013-01 … 2024-12, OGL v3. The Datastore search API
+  ignores `q` and `rows` and returns the whole catalogue (10.5 MB).
 
 ## Stations
 
@@ -99,6 +162,11 @@ timeUtc, timeLocal }`. Mostly tube stations; check `dataAvailable`.
 
 Add dated, verified findings here (newest first). Anonymous requests were enough for
 all of these probes.
+
+- 2026-12-19 06:20 UTC: line status, crowding Live/Sat, lifts v2, StopPoint, SignalR
+  negotiate, NUMBAT, platform temperatures (sections above). Two tube frames one
+  refresh apart: 2,447 matched (vehicle, stop) pairs, `timestamp` advanced 27 s
+  (median), `expectedArrival` moved p10 −25 / p90 +37 s.
 
 - 2026-12-19 06:15 UTC (Sat, off-peak) `/Mode/{mode}/Arrivals?count=-1`:
   - tube: 1,749 KB raw / 156 KB gz, 2,785 predictions, 293 vehicles, 0.50 s

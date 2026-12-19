@@ -58,13 +58,13 @@ daily bundle holds only that day's trips).
 
 **Sources and the probe plan.**
 
-| Source                                                                                      | Covers                                                                                                                                                                        | Licence                                                                        | Notes                                                                                                                                   |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| TfL journey planner timetables (TransXChange zip, `tfl.gov.uk/tfl/syndication/feeds/…`) ❓  | Tube, DLR, trams (plus buses, river, cable car, which we drop). Overground and Elizabeth line ❓ (expected **not** included: they are Network Rail schedules; probe confirms) | TfL open data (SPEC §9)                                                        | Weekly. **No planned engineering works.** TfL has said it has no plans for GTFS. A 2024 notice mentions TxC schema 2.4                  |
-| TfL Unified API `/Line/{id}/Timetable/{from}` and `…/to/{to}` ❓                            | per line and origin: `stationIntervals`, `schedules[].knownJourneys`, `periods[].frequency`                                                                                   | same                                                                           | One call per line × origin × direction; day types, not dates. Fallback if TxC is incomplete                                             |
-| Network Rail SCHEDULE (NROD), all-operator JSON full extract daily + updates                | National Rail, Overground, Elizabeth line, including short-term plans (STP) and cancellations                                                                                 | Network Rail data feeds licence (OGL-based)                                    | Same NROD account as TRUST (Phase 3). STP overlays resolved per date. Planned works **included** (as STP), which TfL's TxC lacks        |
-| RDG timetable (DTD via Rail Data Marketplace): MSN minimum change times, ALF fixed links ❓ | NR station minimum connection times; fixed links between NR stations (walk / Tube) used by journey planners                                                                   | RSP / RDM licence ❓ (RDG's page mentions a licence fee for regular RSP feeds) | Used only for change times and links, never as a second trip source. If its licence isn't free, change times come from §2.2 defaults    |
-| Planned closures                                                                            | `/Line/{ids}/Status/{start}/to/{end}` ❓ (severity 4 "Planned Closure", affected stops / routes if structured)                                                                | TfL open data                                                                  | Masks TfL trips through closed sections each night; if only free text, the result card warns "planned works on this line today" instead |
+| Source                                                                                      | Covers                                                                                                                                                                        | Licence                                                                                                       | Notes                                                                                                                                   |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| TfL journey planner timetables (TransXChange zip, `tfl.gov.uk/tfl/syndication/feeds/…`) ❓  | Tube, DLR, trams (plus buses, river, cable car, which we drop). Overground and Elizabeth line ❓ (expected **not** included: they are Network Rail schedules; probe confirms) | TfL open data (SPEC §9)                                                                                       | Weekly. **No planned engineering works.** TfL has said it has no plans for GTFS. A 2024 notice mentions TxC schema 2.4                  |
+| TfL Unified API `/Line/{id}/Timetable/{from}` and `…/to/{to}` ❓                            | per line and origin: `stationIntervals`, `schedules[].knownJourneys`, `periods[].frequency`                                                                                   | same                                                                                                          | One call per line × origin × direction; day types, not dates. Fallback if TxC is incomplete                                             |
+| Network Rail SCHEDULE (NROD), all-operator JSON full extract daily + updates                | National Rail, Overground, Elizabeth line, including short-term plans (STP) and cancellations                                                                                 | Network Rail data feeds licence (OGL-based)                                                                   | Same NROD account as TRUST (Phase 3). STP overlays resolved per date. Planned works **included** (as STP), which TfL's TxC lacks        |
+| RDG timetable (DTD via Rail Data Marketplace): MSN minimum change times, ALF fixed links ❓ | NR station minimum connection times; fixed links between NR stations (walk / Tube) used by journey planners                                                                   | RSP licence: **regular feeds need a licence fee**; the free weekly download is for proof of concept only (R1) | **Not used** (free tier only). Change times come from §2.2 defaults and overrides. Recheck if RDM's terms change                        |
+| Planned closures                                                                            | `/Line/{ids}/Status/{start}/to/{end}` ❓ (severity 4 "Planned Closure", affected stops / routes if structured)                                                                | TfL open data                                                                                                 | Masks TfL trips through closed sections each night; if only free text, the result card warns "planned works on this line today" instead |
 
 Probe in 6a (`api-scout`, results recorded here): trips per line per day from each
 TfL source against published frequencies; whether Overground and Elizabeth appear
@@ -141,11 +141,11 @@ A short report is published next to each bundle.
   replay can always rebuild what a user was shown.
 - Log file headers point at the bundle via their `tt` entry (SPEC §14.2, added
   now).
-- Served from R2 through a public custom domain with long immutable caching, so
-  repeat reads come from Cloudflare's cache. This uses no Worker requests, and R2
-  egress is free. ❓ Needs a domain on Cloudflare: if Daniel has none, the Worker
-  serves `/tt/:date` from R2 with the Cache API (counts against the free 100k
-  requests/day, one per client per day).
+- Served by the Worker: `/tt/:date` reads R2 and caches the response with the
+  Cache API and long immutable headers (bundles never change). There is no custom
+  domain (R2), so R2's public bucket hosting is not an option. Cost: one Worker
+  request per client per day against the free 100k, plus R2 Class B reads on
+  cache misses only.
 - Raw downloads stay on the OptiPlex for 30 days; their names, dates and sha256
   are listed in the manifest.
 
@@ -161,7 +161,8 @@ snapshot's predictions. This is the visual check before any routing exists.
 - **Change times:**
   - TfL publishes no interchange-time table that we know of. ❓ Probe the TxC
     `Interchange` elements and StopPoint properties.
-  - NR: MSN minimum connection times if the DTD licence allows (§2.1).
+  - NR: MSN minimum connection times are not available for free (R1), so NR
+    stations use the defaults and overrides below like everything else.
   - Otherwise defaults by complexity class: **A** same platform or cross-platform,
     2 min; **B** same station, one level change, 4 min; **C** deep Tube ↔
     surface or sub-surface, 6 min; **D** large complex, 8 min.
@@ -352,7 +353,7 @@ Scan Algorithm (RESEARCH §R):
 
 | Sub-phase           | Scope                                                                                                                                                                                                                                      | Effort (eng. days) | Gate / data needs                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------------------- |
-| **6a** pipeline     | probes; TxC + NROD JSON readers; STP resolution; clipping; stations, hubs, TIPLOC joins; change-time defaults and overrides; OSM footpaths; bundle encoder/decoder; validation; nightly job, R2 publish and archive; departures debug page | **22–27**          | NROD account (Phase 3); RDM/DTD licence answer; the archive starts the first night       |
+| **6a** pipeline     | probes; TxC + NROD JSON readers; STP resolution; clipping; stations, hubs, TIPLOC joins; change-time defaults and overrides; OSM footpaths; bundle encoder/decoder; validation; nightly job, R2 publish and archive; departures debug page | **22–27**          | NROD account (Phase 3); raw timetables archived since Phase 3 (R4)                       |
 | **6b** routing + UI | `packages/router` RAPTOR then McRAPTOR, distributions and labels, live-trip substitution, NR live patching, Web Worker, perf to p95 150 ms, results UI, follow-my-train, share URL, the 500-query comparison                               | **25–30**          | 3.1 run times shipped; crowding (3.6) optional (label hidden without it)                 |
 | **6c** robustness   | MEAT/CSA Plan B and its card, replay calibration report, step-free routing with live lifts (TfL + NR)                                                                                                                                      | **13–17**          | ≥ 6 weeks of logs **overlapping archived bundles** (so 6a + 6 weeks at the earliest); B3 |
 | **6d** optional     | addresses: offline gazetteer from OS Open Names + Code-Point Open (both OGL, no API calls), walk to nearby stations; full ULTRA if §2.2 showed gains                                                                                       | 6–8 (+ 8–12 ULTRA) | only if 6b/6c land and Daniel wants it                                                   |
@@ -371,19 +372,26 @@ Scan Algorithm (RESEARCH §R):
   miscalibrated during disruption.
 - **Performance:** five criteria in JavaScript on a phone at 150 ms p95 is
   ambitious. §3.3 lists the fallbacks in order.
-- **Licences:** DTD via RDM may not be free; GPL converters are used only as
-  external oracles.
+- **Licences:** DTD change times aren't free (R1), so NR change times are ours
+  and may be wrong at complex stations until overrides catch up; GPL converters
+  are used only as external oracles.
 - **Free-tier ceilings:** bundle hosting (§2.1) and the Worker's 100k
   requests/day.
 
-## 7. Open questions (for the Phase 6 go)
+## 7. Open questions, answered by Daniel on 2026-12-19
 
-- **R1.** RDM: is the DTD timetable (MSN change times, ALF links) free under its
-  current licence? If not, use defaults + overrides only.
-- **R2.** Does Daniel have a domain on Cloudflare for public R2 bundle hosting?
-  If not, the Worker serves bundles (§2.1).
-- **R3.** TfL journey planner API for the 500-query comparison: a separate
-  registered app key, so the evaluation never shares the live key's rate limit?
-- **R4.** Start archiving the raw timetable sources (TxC weekly, NROD SCHEDULE
-  daily) on the OptiPlex disk as soon as Phase 3 has NROD access? It costs nothing,
-  and calibration could then start the day 6a ships instead of 6 weeks later.
+- **R1.** Is the DTD timetable (MSN change times, ALF links) free? Daniel wasn't
+  sure; RDG's own pages say regular timetable feeds need an RSP licence fee and
+  the free weekly download is for proof-of-concept work only. **Decision: not
+  used.** Change times come from defaults and overrides (§2.2). Revisit only if
+  the RDM terms Daniel sees when registering (Phase 3) say otherwise.
+- **R2.** No custom domain on Cloudflare. **The Worker serves bundles** (§2.1).
+- **R3.** Yes to a separate TfL key for the 500-query comparison. Daniel asked
+  Claude to get it, but registering means an account in Daniel's name and
+  accepting TfL's terms, and the key must never pass through Claude (CLAUDE.md
+  secrets rule). So Daniel registers a second app at api-portal.tfl.gov.uk at
+  the Phase 6 go and saves the key through the secure credential form or the
+  ingest env file.
+- **R4.** Yes: from Phase 3, ingest archives the raw timetable sources (TfL TxC
+  weekly, NROD SCHEDULE daily) on the OptiPlex disk, so calibration can start the
+  day 6a ships.

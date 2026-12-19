@@ -3,11 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Build-time scripts that produce the static GeoJSON and station index under apps/web/public/geo.",
+  "description": "Build-time scripts that produce the network file under apps/web/public/geo (docs/SPEC.md \u00a76).",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
+    "fetch:tfl": "node scripts/fetch-tfl.ts",
+    "fetch:osm": "node scripts/fetch-osm.ts",
+    "build:tfl": "node scripts/build-tfl.ts",
+    "check:locations": "node scripts/check-locations.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   }

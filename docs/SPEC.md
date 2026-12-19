@@ -222,15 +222,18 @@ pure; time is always passed in as `now` (epoch ms).
 interface Network {
   hash: string;
   lines: Line[]; // idx → { id: 'northern', mode: 'tube', name, colour }
-  stations: Station[]; // idx → { id: NaPTAN, name, lon, lat, lineIdxs }
-  segments: Segment[]; // directed: { lineIdx, from, to, geom, reversed, lengthM, runS }
+  stations: Station[]; // idx → { id: NaPTAN, name, lon, lat, lines: lineIdx[] }
+  segments: Segment[]; // directed: { line, from, to, geom, rev, m, runS }
   geoms: Float32Array[]; // shared polylines [lon,lat,…] + cumulative metres
-  patterns: RoutePattern[]; // { lineIdx, dir, stations: number[], segs: number[], night }
+  patterns: RoutePattern[]; // { line, dir, stations: number[], segs: number[], night }
 }
 ```
 
-Segments are **directed** (`from → to`, fraction 0 at `from`, 1 at `to`), sharing
-geometry with their reverse. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
+Field names as in `network.v1.json` (`packages/geo/src/network.ts`). Segments are
+**directed** (`from → to`, fraction 0 at `from`, 1 at `to`), sharing geometry with
+their reverse (`rev`: walk the geometry backwards). ✅ Every geometry starts and
+ends exactly on its stations' points (as stored, after rounding), so a train at
+fraction 0 or 1 sits on the station dot, and `m` is the stored polyline's length. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
 `runS` = scheduled run time including dwell at `to` (§6.4).
 
 ### 5.2 Per poll: normalise → group → resolve → track
@@ -429,11 +432,27 @@ parenthetical suffixes (✅ `Hammersmith (Dist&Picc Line)`), and accept a unique
 prefix for truncated strings (✅ `"…and Kings Cross St. P"`). Match per line
 against station names and a small alias table in `packages/geo`.
 
+✅ Checked live with `pnpm --filter @hum/geo check:locations` (2026-12-19, 3,654
+named tube locations): 96 % match a station on the train's own line, with one
+alias (Piccadilly "Heathrow Terminal 2,3"). The rest are stations a line runs
+through without stopping (Piccadilly past Ravenscourt Park, Stamford Brook and
+Chiswick Park; Metropolitan past Neasden), junctions ("North Acton Junction",
+"Woodford Junction"), an ambiguous "Dagenham", a typo ("Plaform 1"), and a few
+names off the train's line. For those the parser tries station names on any line
+and uses the place only if it lies on one of the train's own segments; otherwise
+it gives no override. Accept `Pla?t?f?orm` when stripping platforms.
+
 Use in the engine: when the parsed segment clearly differs from the resolved one
 (different segment, both ends known on this line), prefer the parsed segment; an
 "At" class holds the train at that station. The raw string is kept for the tooltip
 (wire: §8 `loc`). Debug metric on `/health`: share of trains whose parsed segment
 disagreed with the resolved one, per line, over the last hour.
+
+✅ Names that normalise alike on one line (reported by `build:tfl`): Circle
+"Paddington" and "Paddington (H&C Line)" (two stations), and Mildmay's two
+"Clapham Junction" stop points. The parser treats such a name as ambiguous and
+keeps the train on its own segments. Readers import `normaliseName` from
+`@hum/geo`, so alias keys always match.
 
 ## 6. packages/geo (build time)
 
@@ -444,19 +463,51 @@ bundle time. Network calls use `api-scout`-verified endpoints.
 ### 6.1 TfL lines (Phase 1)
 
 For each line id: `GET /Line/{id}/Route/Sequence/all?serviceTypes=Regular,Night`.
-`lineStrings` (JSON-encoded) give geometry; `stopPointSequences` give stations with
-lat/lon and the branch graph; `orderedLineRoutes` give the patterns.
-Cut each line string at the projected station points to get per-segment
-geometry; where a line string is missing or misaligned (> 150 m from a station),
-fall back to a straight segment and log it. Simplify (Douglas-Peucker, 3 m),
-round to 5 dp (≈ 1 m).
+`stopPointSequences` give stations with lat/lon and the branch graph;
+`orderedLineRoutes` give the patterns. ✅ `lineStrings` turned out to hold only the
+station points, so they draw every line as straight station-to-station chords
+(checked 2026-12-19); they are the fallback, not the geometry.
+
+Geometry follows OpenStreetMap track (`fetch:osm`, the one Overpass query of §6.2,
+which also takes the tube, DLR and tram track and the route relations, plus any
+way a route relation uses whatever its `service` tag). For each station pair
+(`src/osm/track.ts`):
+
+- The ways form an undirected graph joined at shared node ids.
+- Each station snaps to the nearest edge of every way within 250 m (one per way;
+  every snap on the line's own ways is kept, the others are capped at the 32
+  nearest, so a big station's platform and main-line tracks can't crowd the line's
+  own out). With none of the line's own track that close, it may reach 600 m for
+  its own (Heathrow Terminal 5's point is 230 m from any track).
+- A multi-source Dijkstra runs between the two stations' snap points. Ways in
+  the line's own route relations (matched on `ref` or "<name> line", `DLR:` and
+  `London Trams:` names) cost their length; other ways of a kind the mode runs on
+  (tube: subway, rail; DLR: light_rail; Overground and Elizabeth: rail; tram:
+  tram, light_rail) cost 2×; the snap distance costs 3×.
+- A path longer than 2 × the straight distance + 500 m is refused.
+- Without a path, the pair is cut from the TfL lineStrings between the projected
+  station points (within 150 m); without that, it is a straight segment. The
+  build lists every fallback.
+
+A path that ends more than 20 m from its station's point runs on to the point, so
+a train's path ends at the station dot. Simplify (Douglas-Peucker, 3 m), round to
+5 dp (≈ 1 m). ✅ First build (2026-12-19): 620 of 621 station pairs on OSM
+track; only the Piccadilly line's Heathrow Terminal 4 loop fell back (its loop ways are
+probably tagged `service=spur`, which the relation-member part of the query fixes on
+the next fetch). The build fails if a line matches no route relation, if a geometry
+has no length, or if a segment doesn't end on its stations' points. Network file:
+280 KB, 65 KB gzipped.
 
 ### 6.2 National Rail track (Phase 3)
 
-One Overpass query, run once: `way["railway"="rail"]` in the Greater London bbox
-`[-0.51, 51.28, 0.34, 51.70]` + 2 km buffer, excluding `service=yard|siding|spur`
-and `usage=industrial`. Build a routable graph; route between timing points (6.3)
-with Dijkstra on length. Output is ODbL (§9).
+The Overpass query of §6.1 (`fetch:osm`), run once per build: `railway=rail|subway|
+light_rail|tram` ways in the Greater London bbox `[-0.51, 51.28, 0.34, 51.70]` +
+2 km buffer, plus boxes along the Elizabeth line to Reading and the Metropolitan
+line to Chesham, excluding `service=yard|siding|spur` and `usage=industrial`
+unless a route relation uses the way. The raw file stays in `fixtures/raw/osm/`
+(gitignored); the network file records its date and hash under `sources`. Phase 3
+routes between NR timing points (6.3) on the same graph (`TrackGraph`), without
+the line preference. Output is ODbL (§9).
 
 ### 6.3 Stations and timing points
 
@@ -618,14 +669,14 @@ option if profiling shows decode cost.
 
 ## 9. Licences and attributions
 
-| Source                                 | Licence                                     | Attribution text (About panel; map footer where noted)                                                                                                                            |
-| -------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TfL Unified API                        | TfL Transport Data Service (OGL 2.0 based)  | **"Powered by TfL Open Data"** (footer). The brief's "Data provided by Transport for London" appears on some TfL pages, but the licence text asks for "Powered by TfL Open Data". |
-| TfL data containing OS data            | same                                        | "Contains OS data © Crown copyright and database rights [year]" (❓ only if line geometry includes OS data; check the licence page)                                               |
-| Network Rail open data                 | Network Rail data feeds licence (OGL based) | ❓ "Contains Network Rail Infrastructure Ltd data" per the brief; verify the exact wording on the licence page before Phase 3 (unreachable from the build sandbox)                |
-| NaPTAN                                 | OGL v3                                      | "Contains public sector information licensed under the Open Government Licence v3.0."                                                                                             |
-| OpenStreetMap (NR track, basemap data) | ODbL 1.0                                    | "© OpenStreetMap contributors" linked to the copyright page (footer). The derived `network.v1.json` NR geometry is published under ODbL.                                          |
-| OpenFreeMap tiles                      | free, no limits, attribution required       | "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" (footer, MapLibre attribution control)                                                                                       |
+| Source                                       | Licence                                     | Attribution text (About panel; map footer where noted)                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TfL Unified API                              | TfL Transport Data Service (OGL 2.0 based)  | **"Powered by TfL Open Data"** (footer). The brief's "Data provided by Transport for London" appears on some TfL pages, but the licence text asks for "Powered by TfL Open Data". |
+| TfL data containing OS data                  | same                                        | "Contains OS data © Crown copyright and database rights [year]" (❓ only if line geometry includes OS data; check the licence page)                                               |
+| Network Rail open data                       | Network Rail data feeds licence (OGL based) | ❓ "Contains Network Rail Infrastructure Ltd data" per the brief; verify the exact wording on the licence page before Phase 3 (unreachable from the build sandbox)                |
+| NaPTAN                                       | OGL v3                                      | "Contains public sector information licensed under the Open Government Licence v3.0."                                                                                             |
+| OpenStreetMap (track geometry, basemap data) | ODbL 1.0                                    | "© OpenStreetMap contributors" linked to the copyright page (footer). `network.v1.json` holds geometry derived from OSM track (§6.1, §6.2) and is published under ODbL 1.0.       |
+| OpenFreeMap tiles                            | free, no limits, attribution required       | "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" (footer, MapLibre attribution control)                                                                                       |
 
 Darwin (B4) and the Network Rail station-lift API (B3) get a **text-only**
 attribution on the About panel, naming the source as their licences require,
@@ -681,7 +732,8 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
   extrapolated target (no long catch-up animation).
 - **UI (Phase 4)**: heat layer toggle, overlay layers (§13), station tap sheet (crowding + next trains),
   line filter, About with attributions, PWA manifest, share URLs
-  (`#z/lat/lon/lines`).
+  (`#map=z/lat/lon&lines=…`: MapLibre's `hash: 'map'` keeps the view in the `map`
+  parameter and leaves the others alone; the view part is live since Phase 1).
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

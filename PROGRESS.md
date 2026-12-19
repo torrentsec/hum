@@ -4,9 +4,11 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 1 is at its checkpoint (2026-12-19)**: `network.v1.json` (20 lines, 509 stations, 621
-station pairs, 620 of them drawn along OpenStreetMap track) and the static dark map, in the
-Phase 1 PR with screenshots. Phase 0 and the interim logger were merged in PRs #1 and #2. The $0
+**Phase 2 has started (2026-12-19)**. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
+station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
+in PR #3. Worker Preview `phase-1` of `hum-live` is live on workers.dev (static map only, assets
+embedded as a stopgap; see decisions). Phase 0 and the interim logger were merged in
+PRs #1 and #2. The $0
 design (SPEC §15): `services/ingest` on the OptiPlex polls TfL, runs the engines and writes the
 logs; the Worker + DO only store and fan out. Start the logger before Monday 21 Dec.
 
@@ -22,13 +24,15 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - [x] **Phase 1 – Geo data**: `fetch:tfl`, `fetch:osm`, `build:tfl` → committed
       `network.v1.json` (65 KB gzipped, `sources` provenance, alias table for `currentLocation`,
       `check:locations`: 96 % of live tube locations match); OSM track router; official colours
-      (Colour Standard issue 11); static dark map on OpenFreeMap. **Checkpoint: screenshots in the
-      Phase 1 PR, waiting for Daniel.**
+      (Colour Standard issue 11); static dark map on OpenFreeMap. **Checkpoint passed 2026-12-19**
+      (PR #3).
 - [ ] **Phase 2 – Live TfL trains** ($0 design, SPEC §3–4). Needs the R2 bucket and token (Q7, Q11).
   - [ ] 2.1 **Logging to R2**: upload queue (S3 API, bucket-scoped token), `next3` row selection
         once trips exist, `/healthz` obs block, R2-failure tests. The writer and format exist.
   - [ ] 2.2 Engine in ingest, test-first: normalise (offset = receivedAt − Date), trips, segment
         resolution, tracker (SPEC §5.2), `parseLocation()` with one fixture per class (A2, §5.9).
+        Done: network lookups, normaliser, fixtures (whole London; 8 polls of tube + DLR).
+        Next: trips (same-parent stations within ±20 s are one stop slot), resolve, position.
   - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
         client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
@@ -166,6 +170,12 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - 2026-12-19 Station names: one manual alias (`Heathrow Terminal 2,3`) plus `Pla?t?f?orm` for the
   "Plaform" typo; the other 4 % of misses need parser logic (non-stopping stations, junctions),
   written up in SPEC §5.9 for Phase 2.
+- 2026-12-19 workers/live serves `apps/web/dist` as static assets (SPEC §15 C2): one URL per
+  Preview, and asset requests are free.
+- 2026-12-19 **Cloud-session previews embed the web app** in the Worker as Data modules: the
+  session proxy overwrites every `Authorization` header to api.cloudflare.com, which breaks the
+  Workers Assets upload JWT (401). Preview-only (it costs Worker requests); the deploy skill
+  has the details. Production uses the real assets config from Daniel's machine.
 
 ## Open questions
 
@@ -183,8 +193,14 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   (api-portal.tfl.gov.uk). Merge PR #2.
 - Phase 2.1: R2 bucket `hum-obs` (free tier), lifecycle rule on `obs/` at 100 days, an R2 API
   token scoped to that bucket (object read and write) in `services/ingest/.env`.
+- **Now**: replace the Cloudflare token on the `hum` environment with a custom one (Account ·
+  Workers Scripts · Edit, his account only, with an expiry) and revoke the current one: probed
+  2026-12-19, it can also read KV, R2, Pages, Queues, Builds, zones, members, Access and tunnels.
+- **When he wants it live**: production deploy of the static map, from his machine:
+  `pnpm --filter @hum/web build && pnpm --filter @hum/live exec wrangler deploy`. Say whether the
+  `hum` Worker he made in the dashboard (15:44, Hello World, workers.dev off) is meant for Hum.
 - Phase 2.3: `INGEST_TOKEN` (`openssl rand -base64 32`) in `services/ingest/.env` and as a
-  Wrangler secret; the Cloudflare credential on the `hum` cloud environment for previews.
+  Wrangler secret. (The Cloudflare credential for previews is saved on the `hum` environment.)
 - Phase 3: **register now for both** NROD and the Rail Data Marketplace (Darwin) (Q4; it takes
   days); 2–3 weekdays of TRUST recording (`ingest record`) before the NR geo build.
 - Phase 4: Network Rail station-lift API credentials (B3).

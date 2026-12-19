@@ -9,6 +9,7 @@
   },
   "scripts": {
     "fetch:tfl": "node scripts/fetch-tfl.ts",
+    "fetch:osm": "node scripts/fetch-osm.ts",
     "build:tfl": "node scripts/build-tfl.ts",
     "check:locations": "node scripts/check-locations.ts",
     "typecheck": "tsc --noEmit",

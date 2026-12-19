@@ -43,15 +43,30 @@ Workers with Durable Objects. Use **Worker Previews** (Wrangler ≥ 4.135):
 
 ## Web app (apps/web)
 
-Decided at the Phase 0 checkpoint (docs/SPEC.md §10, change 2):
+On **Cloudflare Pages**, project `hum` (`hum-673.pages.dev`; SPEC §15 C2,
+changed 2026-12-19 at Daniel's request). The production branch is `main`:
+deploying `--branch main` is a production deploy, which is Daniel's.
 
-- **If served by the same Worker** (static assets, recommended): the Worker
-  Preview above already serves the web app at the same URL. Nothing else to do.
-- **If on Cloudflare Pages**: `pnpm --filter @hum/web build`, then
-  `pnpm --filter @hum/web exec wrangler pages deploy dist --project-name hum --branch <phase-n>`
-  (a non-production `--branch` makes a preview), with
-  `VITE_LIVE_URL=https://<phase-n>-hum-live.<subdomain>.workers.dev` set at
-  build time.
+1. Build against the matching Worker Preview:
+   `VITE_LIVE_URL=https://<phase-n>-hum-live.<subdomain>.workers.dev pnpm --filter @hum/web build`.
+2. From Daniel's machine: run from outside `workers/live` (Wrangler otherwise
+   picks up that Worker's config):
+   `wrangler pages deploy apps/web/dist --project-name hum --branch <phase-n>`.
+   The preview is at `https://<phase-n>.hum-673.pages.dev`.
+3. The Worker's `previews.vars.ORIGINS` already allows `https://*.hum-673.pages.dev`.
+
+⚠️ Wrangler ≥ 4.17x hands `pages project create` to Workers; the `hum` project
+was created once with `--force` (plain Pages). Don't pass `--force` again.
+
+## Worker secrets
+
+The guard hook blocks Claude from writing any Worker secret, Previews included.
+Daniel sets `INGEST_TOKEN` per Preview:
+`pnpm --filter @hum/live exec wrangler preview secret put INGEST_TOKEN --name <phase-n>`
+(any 64-hex value: `openssl rand -hex 32`). To feed that Preview from a cloud
+session without the token entering the chat, he also saves the same value as
+the environment's network secret for the Preview host (the credential form):
+the proxy then injects it, and ingest runs here with a dummy `INGEST_TOKEN`.
 
 ## From a cloud session
 
@@ -78,7 +93,16 @@ is for previews only. Real fix: Daniel runs the preview command locally, or
 connects Workers Builds to the repo. If `wrangler whoami` fails, stop and ask
 Daniel to run the preview command locally: give him the exact command.
 
-The preview hosts (`<name>-hum-live.<subdomain>.workers.dev`) need adding to
+Since Phase 2.3 the Worker has no assets, so `wrangler preview` works from a
+cloud session as it is. Pages has the same upload-JWT problem
+(`/pages/assets/check-missing` → `8000013`, even with zero assets). Stopgap used
+for `phase-2`: a preview-only `_worker.js` that embeds `apps/web/dist` as
+strings (scratch script; 0.7 MB gz), sent straight to
+`POST /accounts/:id/pages/projects/hum/deployments` as multipart
+(`manifest={}`, `branch=<phase-n>`, `_worker.js` file). Every page request then
+runs the Worker (it counts against the free 100k/day), so previews only.
+
+The preview hosts (`<name>-hum-live.<subdomain>.workers.dev`, `<name>.hum-673.pages.dev`) need adding to
 the environment's allowed hosts before a smoke test from the session. The repo
 is public: keep the account id and workers.dev subdomain out of committed files.
 

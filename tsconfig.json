@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": [
+    "*.ts",
+    "*.js",
+    "*/*/vitest.config.ts",
+    "tools/**/*.ts",
+    ".claude/hooks/*.mjs",
+    ".claude/hooks/lib/*.mjs"
+  ]
+}

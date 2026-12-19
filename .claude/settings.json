@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "includeCoAuthoredBy": false,
+  "env": {
+    "WRANGLER_HIDE_BANNER": "true",
+    "WRANGLER_SEND_METRICS": "false"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(pnpm *)",
+      "Bash(npx wrangler dev)",
+      "Bash(npx wrangler dev *)",
+      "Bash(npx wrangler types)",
+      "Bash(npx wrangler types *)",
+      "Bash(npx wrangler deploy --dry-run)",
+      "Bash(npx wrangler deploy --dry-run *)",
+      "Bash(docker compose *)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git switch *)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr view)",
+      "Bash(gh pr view *)",
+      "Bash(curl -sS https://api.tfl.gov.uk/*)",
+      "Bash(curl -sS \"https://api.tfl.gov.uk/*)",
+      "Bash(jq *)",
+      "Bash(wc *)",
+      "WebFetch(domain:api.tfl.gov.uk)"
+    ],
+    "deny": [
+      "Read(**/.dev.vars)",
+      "Read(**/.env*)",
+      "Read(**/*secret*)",
+      "Read(**/*secret*/**)",
+      "Edit(**/.dev.vars)",
+      "Edit(**/.env*)",
+      "Edit(**/*secret*)",
+      "Edit(**/*secret*/**)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(npx wrangler deploy)",
+      "Bash(npx wrangler deploy --env production*)",
+      "Bash(pnpm wrangler deploy)",
+      "Bash(pnpm exec wrangler deploy)",
+      "Bash(wrangler deploy)",
+      "Bash(npx wrangler versions deploy*)",
+      "Bash(npx wrangler secret put*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/format-file.mjs\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/typecheck-changed.mjs\"",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

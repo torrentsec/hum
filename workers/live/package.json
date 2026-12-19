@@ -1,0 +1,17 @@
+{
+  "name": "@hum/live",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker + Durable Object: arrivals polling, snapshot store, WebSocket fan-out.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "deploy:dry": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "wrangler types >/dev/null && tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.0"
+  }
+}

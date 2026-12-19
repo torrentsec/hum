@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - workers/*
+  - services/*
+  - packages/*
+
+# Native binaries that must run their install scripts (pnpm 10 blocks others).
+onlyBuiltDependencies:
+  - esbuild
+  - workerd

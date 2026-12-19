@@ -1,0 +1,11 @@
+{
+  "name": "@hum/nr-ingest",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Home-server container: rail movement feed (STOMP) to compact position batches.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  }
+}

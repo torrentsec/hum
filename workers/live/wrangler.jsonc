@@ -5,6 +5,10 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
   "send_metrics": false,
+  // The web app, served by this Worker (SPEC §15 C2). Static asset requests are
+  // free and don't count against the Workers request limit. Build it first:
+  // `pnpm --filter @hum/web build`.
+  "assets": { "directory": "../../apps/web/dist" },
   // Worker Previews (`wrangler preview --name <branch>`): each Preview gets its
   // own Durable Object namespace. Preview-only vars and bindings go here.
   "previews": {},

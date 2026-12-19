@@ -55,9 +55,32 @@ Decided at the Phase 0 checkpoint (docs/SPEC.md §10, change 2):
 
 ## From a cloud session
 
-`api.cloudflare.com` may be reachable through the session proxy, which
-authenticates it. If `wrangler whoami` fails, stop and ask Daniel to run the
-preview command locally: give him the exact command.
+The `hum` cloud environment holds a Cloudflare API token as a network secret
+for `api.cloudflare.com`. Least privilege: a **custom** token with only
+Account · Workers Scripts · Edit, on Daniel's account only, no zone or user
+permissions, with an expiry (Wrangler then needs `CLOUDFLARE_ACCOUNT_ID`, since
+it cannot list memberships). The Worker itself has no bindings beyond what the
+SPEC lists (Phase 2.3: the `london` DO and the `INGEST_TOKEN` secret; R2 logging
+runs on the OptiPlex with its own bucket-scoped token, not in the Worker).
+Run Wrangler with a placeholder; the proxy replaces the header:
+
+```sh
+CLOUDFLARE_API_TOKEN=proxy-injected pnpm --filter @hum/live exec wrangler preview --name <phase-n>
+```
+
+⚠️ Found 2026-12-19: the proxy overwrites **every** `Authorization` header to
+`api.cloudflare.com`, including the upload JWT that the Workers Assets upload
+(`/workers/assets/upload`) needs, so any deploy that uploads assets fails with
+401 from a cloud session. Stopgap used for `phase-1`: a preview-only Worker that
+embeds `apps/web/dist` as Data modules (scratch script, not in the repo; 474 KiB
+gz, under the 3 MB free limit). It costs Worker requests, unlike assets, so it
+is for previews only. Real fix: Daniel runs the preview command locally, or
+connects Workers Builds to the repo. If `wrangler whoami` fails, stop and ask
+Daniel to run the preview command locally: give him the exact command.
+
+The preview hosts (`<name>-hum-live.<subdomain>.workers.dev`) need adding to
+the environment's allowed hosts before a smoke test from the session. The repo
+is public: keep the account id and workers.dev subdomain out of committed files.
 
 ## Report back
 

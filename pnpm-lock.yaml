@@ -52,7 +52,11 @@ importers:
         specifier: 8.4.4
         version: 8.4.4(@types/node@22.20.8)(esbuild@0.28.2)
 
-  packages/engine: {}
+  packages/engine:
+    dependencies:
+      '@hum/geo':
+        specifier: workspace:*
+        version: link:../geo
 
   packages/geo: {}
 

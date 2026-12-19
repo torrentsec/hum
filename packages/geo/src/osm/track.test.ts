@@ -118,6 +118,48 @@ describe('TrackGraph.route', () => {
     expect(cut?.path[1]?.[0]).toBeCloseTo(-0.09, 9);
   });
 
+  it("keeps the line's own track when 40 other ways are nearer", () => {
+    const own = way(1, 'subway', -0.101, -0.089, 51.5009, 1000); // 100 m north
+    // 40 short unconnected ways close around station A, none of them the line's.
+    const clutter = Array.from({ length: 40 }, (_, i) =>
+      way(100 + i, 'rail', -0.1005, -0.0995, 51.5 + (i - 20) * 0.00004, 2000 + i * 10),
+    );
+    const cut = routeOn([...clutter, own], [1]);
+    expect(cut?.path.every(([, lat]) => lat === 51.5009)).toBe(true);
+  });
+
+  it('reaches 600 m for its own track only when none is within 250 m', () => {
+    const other = way(2, 'rail', -0.101, -0.099, 51.5009, 100); // 100 m from A, a dead end
+    const own = way(1, 'subway', -0.101, -0.089, 51.5036, 200); // 400 m north of A
+    const viaOwn: LonLat = [-0.09, 51.5036]; // B on the own track
+    const cut = routeOn([other, own], [1], A, viaOwn);
+    expect(cut?.snapA).toBeCloseTo(400, -1);
+    expect(cut?.path[0]?.[1]).toBe(51.5036);
+
+    // With some of its own track within 250 m, the far own track is not a candidate.
+    const nearDeadEnd = way(3, 'subway', -0.101, -0.099, 51.5018, 300); // 200 m north
+    expect(routeOn([nearDeadEnd, own], [1, 3], A, viaOwn)).toBeNull();
+  });
+
+  it('starts at the snap whose route is cheapest when a seeded node is reached for less', () => {
+    const main = way(1, 'subway', -0.101, -0.089, 51.5, 100); // node 101 is at A
+    // A spur from 100 m north joining main at node 103 (-0.098): it seeds node 103
+    // at a high cost, which the route along main then beats.
+    const spur: OsmWay = {
+      id: 2,
+      kind: 'subway',
+      nodes: [500, 103],
+      geometry: [
+        [-0.1, 51.5009],
+        [-0.098, 51.5],
+      ],
+    };
+    const cut = routeOn([main, spur], [1, 2]);
+    expect(cut?.snapA).toBe(0);
+    expect(cut?.path[0]).toEqual(A);
+    expect(cut?.path.every(([, lat]) => lat === 51.5)).toBe(true);
+  });
+
   it('finds nothing when a station is far from all track', () => {
     const own = way(1, 'subway', -0.101, -0.089, 51.5, 100);
     expect(routeOn([own], [1], A, [-0.09, 51.52])).toBeNull();

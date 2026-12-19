@@ -23,8 +23,8 @@ export const SNAP_OWN_M = 600;
 const OFF_W = 2;
 /** Cost per metre between a station and its snap point. */
 const SNAP_W = 3;
-/** Snap candidates kept per station (one per way), nearest first. */
-const MAX_SNAPS = 32;
+/** Snaps kept per station on ways outside the line's own relations (one per way). */
+const MAX_OTHER_SNAPS = 32;
 /** A path longer than LONG_RATIO × the straight distance + LONG_SLACK_M is refused. */
 const LONG_RATIO = 2;
 const LONG_SLACK_M = 500;
@@ -264,10 +264,15 @@ export class TrackGraph {
         }
       }
     }
-    return [...byWay.values()]
-      .filter((s) => s.d <= SNAP_M || !ownNear)
-      .sort((s, u) => s.d - u.d)
-      .slice(0, MAX_SNAPS);
+    // Every snap on the line's own track is kept; the cap applies to the others only.
+    const own: Snap[] = [];
+    const others: Snap[] = [];
+    for (const [way, snap] of byWay) {
+      if (!track.own.has(way)) others.push(snap);
+      else if (snap.d <= SNAP_M || !ownNear) own.push(snap);
+    }
+    others.sort((s, u) => s.d - u.d);
+    return [...own, ...others.slice(0, MAX_OTHER_SNAPS)];
   }
 
   /** The cheapest path between two stations on this line's track, or null. */

@@ -4,6 +4,9 @@
 !.dev.vars.example
 .env
 .env.*
+.env-*
+.envrc
+.npmrc
 *.pem
 *.key
 *secret*

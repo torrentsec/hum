@@ -5,7 +5,7 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 ## Current status
 
 **Phase 1 is at its checkpoint (2026-12-19)**: `network.v1.json` (20 lines, 509 stations, 621
-station pairs, 619 of them drawn along OpenStreetMap track) and the static dark map, in the
+station pairs, 620 of them drawn along OpenStreetMap track) and the static dark map, in the
 Phase 1 PR with screenshots. Phase 0 and the interim logger were merged in PRs #1 and #2. The $0
 design (SPEC §15): `services/ingest` on the OptiPlex polls TfL, runs the engines and writes the
 logs; the Worker + DO only store and fan out. Start the logger before Monday 21 Dec.
@@ -20,7 +20,7 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
       Reviewer findings fixed (spool can't block, no overwrites, fsync, health needs a usable
       fetch); 43 tests; live ticks and the Docker image verified here.
 - [x] **Phase 1 – Geo data**: `fetch:tfl`, `fetch:osm`, `build:tfl` → committed
-      `network.v1.json` (63 KB gzipped, `sources` provenance, alias table for `currentLocation`,
+      `network.v1.json` (65 KB gzipped, `sources` provenance, alias table for `currentLocation`,
       `check:locations`: 96 % of live tube locations match); OSM track router; official colours
       (Colour Standard issue 11); static dark map on OpenFreeMap. **Checkpoint: screenshots in the
       Phase 1 PR, waiting for Daniel.**
@@ -75,7 +75,7 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 2. Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2. Then 2.2, the engine, test-first against recorded fixtures.
 3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
-   relation-member ways fix the 2 fallback pairs (SPEC §6.1); offset lines that share one
+   relation-member ways fix the last fallback pair, the Heathrow T4 loop (SPEC §6.1); offset lines that share one
    track (District/Circle/H&C) in Phase 5's visual pass.
 
 ## Decisions (one line each, with rationale)
@@ -143,8 +143,15 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - 2026-12-19 **Geometry from OpenStreetMap track**, not TfL `lineStrings`: those hold only the
   station points (straight chords). Dijkstra on the OSM track graph, preferring the line's own
   route relations; TfL cut and straight lines are logged fallbacks (SPEC §6.1).
-- 2026-12-19 Station snapping keeps one edge per way (big stations' platforms and main lines
-  crowded out the line's own track) and reaches 600 m for its own only when nothing closer.
+- 2026-12-19 Station snapping keeps one edge per way and every own-track snap (big stations'
+  platforms and main lines crowded out the line's own track), and reaches 600 m for its own only
+  when nothing closer.
+- 2026-12-19 Review fixes: every geometry starts and ends exactly on its station points and `m`
+  is the stored polyline's length (the engine's fraction 0/1 = station dot); routes may only use
+  their own line's stops; provenance hashes come from the files as read; the file carries
+  `licence` + `attribution`; SPEC §5.1 now uses the file's field names (line, rev, m).
+- 2026-12-19 Share URLs use MapLibre's `hash: 'map'` (`#map=z/lat/lon&lines=…`) so Phase 4's line
+  filter can sit beside the view; credits collapse only on narrow screens (OSMF guidance).
 - 2026-12-19 **Line colours from TfL's Colour Standard issue 11** (Overground swatches sampled from
   TfL's 2024 lines PDF): two colour lists found online were wrong or out of date.
 - 2026-12-19 `network.v1.json` contains OSM-derived geometry, so it is published under ODbL 1.0

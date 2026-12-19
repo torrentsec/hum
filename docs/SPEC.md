@@ -222,15 +222,18 @@ pure; time is always passed in as `now` (epoch ms).
 interface Network {
   hash: string;
   lines: Line[]; // idx → { id: 'northern', mode: 'tube', name, colour }
-  stations: Station[]; // idx → { id: NaPTAN, name, lon, lat, lineIdxs }
-  segments: Segment[]; // directed: { lineIdx, from, to, geom, reversed, lengthM, runS }
+  stations: Station[]; // idx → { id: NaPTAN, name, lon, lat, lines: lineIdx[] }
+  segments: Segment[]; // directed: { line, from, to, geom, rev, m, runS }
   geoms: Float32Array[]; // shared polylines [lon,lat,…] + cumulative metres
-  patterns: RoutePattern[]; // { lineIdx, dir, stations: number[], segs: number[], night }
+  patterns: RoutePattern[]; // { line, dir, stations: number[], segs: number[], night }
 }
 ```
 
-Segments are **directed** (`from → to`, fraction 0 at `from`, 1 at `to`), sharing
-geometry with their reverse. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
+Field names as in `network.v1.json` (`packages/geo/src/network.ts`). Segments are
+**directed** (`from → to`, fraction 0 at `from`, 1 at `to`), sharing geometry with
+their reverse (`rev`: walk the geometry backwards). ✅ Every geometry starts and
+ends exactly on its stations' points (as stored, after rounding), so a train at
+fraction 0 or 1 sits on the station dot, and `m` is the stored polyline's length. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
 `runS` = scheduled run time including dwell at `to` (§6.4).
 
 ### 5.2 Per poll: normalise → group → resolve → track
@@ -445,6 +448,12 @@ Use in the engine: when the parsed segment clearly differs from the resolved one
 (wire: §8 `loc`). Debug metric on `/health`: share of trains whose parsed segment
 disagreed with the resolved one, per line, over the last hour.
 
+✅ Names that normalise alike on one line (reported by `build:tfl`): Circle
+"Paddington" and "Paddington (H&C Line)" (two stations), and Mildmay's two
+"Clapham Junction" stop points. The parser treats such a name as ambiguous and
+keeps the train on its own segments. Readers import `normaliseName` from
+`@hum/geo`, so alias keys always match.
+
 ## 6. packages/geo (build time)
 
 Scripts run manually (`pnpm --filter @hum/geo build:<step>`), never at runtime.
@@ -465,10 +474,11 @@ way a route relation uses whatever its `service` tag). For each station pair
 (`src/osm/track.ts`):
 
 - The ways form an undirected graph joined at shared node ids.
-- Each station snaps to the nearest edge of every way within 250 m (one per way,
-  so a big station's platform and main-line tracks can't crowd the line's own
-  out). With none of the line's own track that close, it may reach 600 m for its
-  own (Heathrow Terminal 5's point is 230 m from any track).
+- Each station snaps to the nearest edge of every way within 250 m (one per way;
+  every snap on the line's own ways is kept, the others are capped at the 32
+  nearest, so a big station's platform and main-line tracks can't crowd the line's
+  own out). With none of the line's own track that close, it may reach 600 m for
+  its own (Heathrow Terminal 5's point is 230 m from any track).
 - A multi-source Dijkstra runs between the two stations' snap points. Ways in
   the line's own route relations (matched on `ref` or "<name> line", `DLR:` and
   `London Trams:` names) cost their length; other ways of a kind the mode runs on
@@ -481,9 +491,12 @@ way a route relation uses whatever its `service` tag). For each station pair
 
 A path that ends more than 20 m from its station's point runs on to the point, so
 a train's path ends at the station dot. Simplify (Douglas-Peucker, 3 m), round to
-5 dp (≈ 1 m). ✅ First build (2026-12-19): 619 of 621 station pairs on OSM track;
-the Jubilee line Stratford → West Ham and the Piccadilly line's Heathrow Terminal 4
-loop fell back. Network file: 271 KB, 63 KB gzipped.
+5 dp (≈ 1 m). ✅ First build (2026-12-19): 620 of 621 station pairs on OSM
+track; only the Piccadilly line's Heathrow Terminal 4 loop fell back (its loop ways are
+probably tagged `service=spur`, which the relation-member part of the query fixes on
+the next fetch). The build fails if a line matches no route relation, if a geometry
+has no length, or if a segment doesn't end on its stations' points. Network file:
+280 KB, 65 KB gzipped.
 
 ### 6.2 National Rail track (Phase 3)
 
@@ -719,7 +732,8 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
   extrapolated target (no long catch-up animation).
 - **UI (Phase 4)**: heat layer toggle, overlay layers (§13), station tap sheet (crowding + next trains),
   line filter, About with attributions, PWA manifest, share URLs
-  (`#z/lat/lon/lines`).
+  (`#map=z/lat/lon&lines=…`: MapLibre's `hash: 'map'` keeps the view in the `map`
+  parameter and leaves the others alone; the view part is live since Phase 1).
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

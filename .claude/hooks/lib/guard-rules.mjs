@@ -90,7 +90,7 @@ const DUMPS = [
 // Secret files and globs that could expand to one. Each token is checked so that
 // `.dev.vars.example` / `.env.example` stay readable.
 const SECRET_TOKEN =
-  /(?:^|[\s'"=:/(<\x60])(\.dev\.v[\w.*?[\]-]*|\.env(?:rc|[.-][\w.*?-]*|[*?][\w.*?-]*)?(?!\w)|\.npmrc|\.\*|\.[\w-][\w.-]*[*?][\w.*?-]*|[\w.*-]*secret[\w.*-]*\.(?:json|ya?ml|toml|txt|env|ini|conf)|[\w.-]+\.pem|id_(?:rsa|ed25519)\b)/gi;
+  /(?:^|[\s'"=:/(<\x60])(\.dev\.v[\w.*?[\]-]*|\.env(?:rc|[.-][\w.*?-]*|[*?][\w.*?-]*)?(?!\w)|\.npmrc|\.\*(?=$|[\s;&|)'"])|\.[\w-][\w.-]*[*?][\w.*?-]*|[\w.*-]*secret[\w.*-]*\.(?:json|ya?ml|toml|txt|env|ini|conf)|[\w.-]+\.pem|id_(?:rsa|ed25519)\b)/gi;
 const EXAMPLE = /\.example$/i;
 // Listing or existence checks on a secret path are fine, also with `&& echo …`.
 // Never with a newline, backticks or $( ): those could hide a second command.

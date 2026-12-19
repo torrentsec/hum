@@ -113,6 +113,8 @@ describe('guard-bash: secret values and files', () => {
     'git add -A',
     'git add .claude/hooks/lib/guard-rules.mjs',
     'ls fixtures/raw/*.json',
+    "sed -i 's/^description: .*/x/' .claude/skills/tfl-api/SKILL.md",
+    'grep -E "^name: .*$" SKILL.md',
   ])('allows %s', allowed);
 });
 

@@ -67,7 +67,7 @@ out.
 ```
    TfL Unified API                      Network Rail open data (TRUST, SCHEDULE)
    (arrivals, status, crowding, lifts)  Rail Data Marketplace (Darwin Push Port)
-          ▲ 4 GETs / 30 s + overlays            │ push (STOMP, Kafka)
+          ▲ 5 GETs / 30 s + overlays            │ push (STOMP, Kafka)
           │                                     ▼
 ┌─────────┴─────────────────────────────────────────────────────┐
 │ services/ingest (Docker on the OptiPlex, always on)            │
@@ -692,7 +692,7 @@ Every source is fetched by services/ingest or a build script, never by clients.
 
 | Source                               | Endpoint / host                                                                       | Cadence                     | Shape (measured)                                                                                                                                                                                                                                                                                                | Phase   |
 | ------------------------------------ | ------------------------------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| Arrivals ✅                          | `api.tfl.gov.uk/Mode/{mode}/Arrivals?count=-1` × 4                                    | 30 s                        | §4.2; no `timeToStation`; `currentLocation` text on Tube only (§5.9)                                                                                                                                                                                                                                            | 2       |
+| Arrivals ✅                          | `api.tfl.gov.uk/Mode/{mode}/Arrivals?count=-1` × 5                                    | 30 s                        | §4.2; no `timeToStation`; `currentLocation` text on Tube only (§5.9)                                                                                                                                                                                                                                            | 2       |
 | Line status ✅                       | `/Line/Mode/tube,dlr,overground,elizabeth-line,tram/Status` (comma list works here)   | 2 min, logged on change     | 20 lines, 18 KB, CDN 30/60 s. `lineStatuses[0].statusSeverity` (10 Good … 4 Planned Closure), `reason`, `validityPeriods`. Elizabeth id is `elizabeth`, mode `elizabeth-line`; `lineStatuses[].lineId` often null                                                                                               | 2       |
 | Live station crowding ✅             | `/crowding/{naptan}/Live`                                                             | each station every 5 min    | `{dataAvailable, percentageOfBaseline (a ratio: 0.037 = 3.7 %), timeUtc}`; `no-store`; data ≈ 9 min behind                                                                                                                                                                                                      | 4       |
 | Typical station crowding ✅          | `/crowding/{naptan}/{Mon…Sun}`                                                        | on first tap, cached 7 days | 96 × 15-min `timeBands` of `percentageOfBaseLine` (capital L, unlike Live), `amPeakTimeBand`, `isAlwaysQuiet`                                                                                                                                                                                                   | 4       |
@@ -706,9 +706,10 @@ Every source is fetched by services/ingest or a build script, never by clients.
 | NR station lifts ❓                  | Rail Data Marketplace API                                                             | 2–5 min                     | Needs credentials and its display guidelines                                                                                                                                                                                                                                                                    | 4       |
 | Darwin `formationLoading` ❓         | Rail Data Marketplace, Push Port over Kafka                                           | stream                      | Needs Darwin registration; coverage patchy                                                                                                                                                                                                                                                                      | 4       |
 
-Upstream calls stay constant per interval whatever the audience: arrivals 8/min,
-status 0.5/min, lifts 0.33/min, live crowding ≈ 54/min (≈ 272 stations every 5
-min, spread as ≈ 27 per tick) → ≈ 63/min, under the keyed TfL limit (500/min ❓).
+Upstream calls stay constant per interval whatever the audience: arrivals 10/min
+(five modes, trams included, §5.6), status 0.5/min, lifts 0.33/min, live crowding
+≈ 54/min (≈ 272 stations every 5 min, spread as ≈ 27 per tick) → ≈ 65/min, under
+the keyed TfL limit (500/min ❓).
 Which stations return live crowding is probed once at the start of Phase 4.
 
 ## 13. Overlay layers (Phase 4)
@@ -796,15 +797,18 @@ December 2024. Lines without data show nothing. Air quality: skipped (§12).
 | -------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | `tfl`    | `[t, veh, line, dir, nap, eta, dest, plat, loc]`                                                                         | each trip's **next 3 stops every tick**, **all** predictions on the first tick of each file |
 | `tfl`    | engine rows `[t, "e", train, seg, f1000, eta, flags]`                                                                    | every tick, once the engine runs                                                            |
-| `tfl`    | query rows `[t, "q", mode, offsetMs, age, n]`                                                                            | one per arrivals response: freshness, clock offset (§5.2), prediction count                 |
-| `status` | `[t, line, severity, reason]`                                                                                            | on change only                                                                              |
+| `tfl`    | query rows `[t, "q", mode, offsetMs, age, n, status]`                                                                    | one per arrivals response: freshness, clock offset (§5.2), prediction count, HTTP status    |
+| `tfl`    | offset rows `[t, "o", offsetMs]`                                                                                         | every tick: the clock offset applied to that tick's `eta`                                   |
+| `status` | `[t, line, severity, reason]`; `severity` null = the line left the feed                                                  | on change only                                                                              |
 | `crowd`  | `[t, station, ratio1000]`                                                                                                | each live poll (B2 on)                                                                      |
 | `nr`     | `[t, src, train, loc, event, actual, planned, variation, toc]`, `src` T (TRUST) or D (Darwin); later Darwin loading rows | each NR engine update (Phase 3+)                                                            |
 
 `t` = seconds since the file's `t0`; `veh`, `line`, `nap`, `dest`, `plat`, `loc`
-(and `mode` in query rows) are indexes into per-file dictionaries; `dir` 0 none ·
-1 inbound · 2 outbound; `eta` = seconds from the tick to `etaAbs` (§5.2, the
-`timeToStation` the per-mode feed omits).
+(and `mode` in query rows) are indexes into per-file dictionaries, −1 for none;
+`dir` 0 none · 1 inbound · 2 outbound; `eta` = seconds from the tick to `etaAbs`
+(§5.2, the `timeToStation` the per-mode feed omits). In query rows `n` is −1 when
+the response failed or was not a list, and `status` is the HTTP status (0 for a
+network error or timeout).
 
 Why not every prediction every tick: ✅ measured on the 2026-12-19 capture,
 7,223 rows/tick → 531 KB gzipped per 5-min file → 4.6 GB/month, over the 3 GB
@@ -822,7 +826,8 @@ it polls the four arrivals feeds plus trams (to settle §5.6) and line status, a
 writes the same file format with `rows: "all"` (every prediction every tick) and
 `tt: []`. Files stay on the OptiPlex disk until R2 is set up. ✅ Measured on the
 first live ticks (Saturday morning): ≈ 8,000 predictions, 63 KB gzipped per tick,
-so ≈ 180–200 MB/day of local disk; fine for a few weeks. Before upload they are
+so ≈ 180–250 MB/day of local disk (weekday peaks are busier); fine for a few
+weeks. Before upload they are
 downsampled to `next3` if needed (§14.3). Runbook: `services/ingest/README.md`.
 
 ### 14.2 Files
@@ -831,7 +836,8 @@ downsampled to `next3` if needed (§14.3). Runbook: `services/ingest/README.md`.
   `obs/status/YYYY/MM/DD.ndjson.gz` (ingest keeps the day's status rows and
   rewrites that file on each change, ≈ 20–100 writes/day).
 - Line 1 is a header, so every file decodes on its own. `rows` is `next3`
-  (§14.1) or `all` (every prediction every tick):
+  (§14.1), `all` (every prediction every tick) or `change` (status). `engine` and
+  `net` are null when there is none (the interim logger has no network build):
 
   ```json
   {"h":1,"schema":1,"stream":"tfl","rows":"next3","engine":"<engineVersion>","net":"<hash>",
@@ -868,16 +874,29 @@ downsampled to `next3` if needed (§14.3). Runbook: `services/ingest/README.md`.
   (plain NDJSON on the OptiPlex volume, with a context line whenever `engine`,
   `net` or `tt` changes), so a crash or restart loses nothing. The first tick in a
   new 5-min bucket turns the previous spool into the finished file (dictionaries,
-  sections, gzip), writes it atomically (temp file + rename) under
-  `obs/…` on local disk, then deletes the spool. At start-up, leftover spools are
-  finished the same way.
+  sections, gzip), writes it durably (temp file, fsync, rename, fsync of the
+  folder) under `obs/…` on local disk, then deletes the spool. At start-up and on
+  every tick, leftover spools are finished the same way. Robustness rules:
+  - The current rows reach the spool first; finishing the previous bucket comes
+    after, and a failure there only leaves its spool for the next try. A spool
+    that fails 10 times is renamed `.bad` (kept, never retried), so it can't block
+    the others or start-up.
+  - A finished file is never overwritten. If its key is taken (a clock step back
+    across a restart) the file is written as `….1.ndjson.gz`, `….2…`; an identical
+    file is skipped. A small step back (within one period) stays in the open
+    bucket. A reopened daily status file is read back into its new spool first.
+  - Each append starts with a newline, so a line torn by a crash is closed off and
+    skipped on read.
 - Upload: finished files are PUT to R2 (`hum-obs`, S3 API, a token scoped to that
   bucket, Q11) by a separate queue. Failures retry with backoff (30 s → 10 min)
   and never touch polling or serving. Local copies are deleted 14 days after a
   confirmed upload, and never before.
 - Health: ingest's `/healthz` and the Worker's `/health` (via the push) show
   `obs: {lastWrite, lastUpload, pendingUploads, failures}`. No write for 15 min →
-  an error log line (Daniel can alert on it).
+  an error log line (Daniel can alert on it). The interim logger's `/healthz` is
+  503 when nothing was written or no arrivals response was usable for 3 min, and
+  it logs an error every 15 min while no fetch succeeds (runbook: an external
+  check on Docker's health status).
 - Tests: round-trip encode/decode, dictionaries, day-boundary flush, spool
   recovery after a crash, mocked R2 failure (polling unaffected, retry, nothing
   deleted before upload), and a bucket spanning a timetable change (two sections,

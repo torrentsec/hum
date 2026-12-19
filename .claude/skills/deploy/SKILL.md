@@ -35,9 +35,10 @@ Workers with Durable Objects. Use **Worker Previews** (Wrangler ≥ 4.135):
    The URL is printed (`<name>-hum-live.<subdomain>.workers.dev`).
 4. Smoke test: `curl -sS <url>/health`, `curl -sS <url>/snapshot | wc -c`,
    and a WebSocket connect from the web client.
-5. A Preview has no data until something pushes to it: run
+5. A Preview has no data until something pushes to it. Once the push exists
+   (Phase 2.3; neither the command nor the replay feeder is built yet), run
    `pnpm --filter @hum/ingest dev` locally with `INGEST_URL` set to the Preview's
-   `/ingest` (or the replay feeder, once it exists) and the Preview's token.
+   `/ingest` and the Preview's token, or point the replay feeder at it.
 6. Clean up old Previews: `wrangler preview delete --name <old>`.
 
 ## Web app (apps/web)

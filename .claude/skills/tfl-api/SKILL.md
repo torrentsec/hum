@@ -39,8 +39,8 @@ work on `/Line/Mode/...`).
 
 - ✅ `GET /Mode/{mode}/Arrivals?count=-1`: every prediction for every stop of one
   mode. `count` = predictions per stop, `-1` = all. **One mode per call**: a comma
-  list (`/Mode/tube,dlr/Arrivals`) returns 404. The alarm makes 4 parallel calls
-  (tube, dlr, overground, elizabeth-line). Constant per interval.
+  list (`/Mode/tube,dlr/Arrivals`) returns 404. Ingest makes 5 parallel calls per
+  tick (tube, dlr, overground, elizabeth-line, tram; SPEC §5.6). Constant per interval.
 - ✅ `GET /Line/{ids}/Arrivals` with all line ids comma-separated works as a single
   call, but is 6.3 MB and took 4.7 s (vs ≤ 0.65 s per mode call). Fallback only.
 - ✅ Trams: **no predictions** from `/Mode/tram/Arrivals`, `/Line/tram/Arrivals` or
@@ -61,8 +61,9 @@ work on `/Line/Mode/...`).
     for Overground and Elizabeth line. DLR needs the trip-chaining fallback
     (docs/SPEC.md §5.5).
   - ✅ `timestamp` is prediction age, not clock skew (38–58 s old at fetch). Use
-    `expectedArrival` as an absolute time and the HTTP `Date` + `Age` headers for
-    skew (❓ whether the CDN rewrites `Date` on a hit: check in Phase 2).
+    `expectedArrival` as an absolute time and the HTTP `Date` header for skew:
+    offset = receive time − `Date`. ✅ The CDN sets `Date` to the serve time on a hit,
+    so `Age` is not part of it (2026-12-19, SPEC §5.2).
   - ✅ ETAs jitter: for the same (vehicle, stop) one refresh apart, `expectedArrival`
     moved p10 −25 s / median 0 / p90 +37 s (2,447 pairs). Smooth before use.
   - ❓ `vehicleId` is a set or trip number: unique within a line, not across lines.

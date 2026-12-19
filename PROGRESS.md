@@ -7,8 +7,9 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 **Phase 0 approved by Daniel on 2026-12-19**, with "stick to the free tier for everything". His
 answers are applied (SPEC §15): a $0 design where `services/ingest` on the OptiPlex polls TfL, runs
 the engines and writes the logs, and the Worker + DO only store and fan out. The **interim logger**
-(Q8) is built and ready to run (`services/ingest/README.md`). Waiting for Daniel to merge PR #1
-(branch `claude/bold-thompson-ve5z90`) and start the logger before Monday 21 Dec. Next: Phase 1.
+(Q8) is built, reviewed and ready to run (`services/ingest/README.md`). PR #1 (Phase 0) was
+merged on 2026-12-19; PR #2 (checkpoint decisions, Phase 6 design, the logger) waits for Daniel.
+Start the logger before Monday 21 Dec. Next: Phase 1.
 
 ## Phases
 
@@ -17,7 +18,8 @@ the engines and writes the logs, and the Worker + DO only store and fan out. The
       and every new source probed. Reviewer findings fixed. **Checkpoint passed 2026-12-19.**
 - [x] **Interim logger** (Q8): `services/ingest` logs all arrivals (5 modes incl. trams) every
       30 s and line status on change, in the SPEC §14.2 format, spooled so restarts lose nothing.
-      31 tests; one live tick and the Docker image verified here.
+      Reviewer findings fixed (spool can't block, no overwrites, fsync, health needs a usable
+      fetch); 43 tests; live ticks and the Docker image verified here.
 - [ ] **Phase 1 – Geo data**: packages/geo TfL scripts, committed `network.v1.json` (plus the
       station-name alias table for `currentLocation`), static dark map. Checkpoint: screenshot.
 - [ ] **Phase 2 – Live TfL trains** ($0 design, SPEC §3–4). Needs the R2 bucket and token (Q7, Q11).
@@ -63,7 +65,7 @@ the engines and writes the logs, and the Worker + DO only store and fan out. The
 
 ## Next step
 
-1. Daniel merges PR #1 and starts the interim logger on the OptiPlex (README steps). Then this
+1. Daniel merges PR #2 and starts the interim logger on the OptiPlex (README steps). Then this
    branch restarts from `main`.
 2. Phase 1: `api-scout` probes one `/Line/{id}/Route/Sequence/all` per mode; `build:tfl` →
    `network.v1.json` with its `sources` provenance list (SPEC §14.2); official line colours (Q3);
@@ -85,10 +87,14 @@ the engines and writes the logs, and the Worker + DO only store and fan out. The
   queue), not in the DO: no 10 ms CPU limit, nothing lost on restart, local copy kept 14 days.
 - 2026-12-19 **Clock offset = `receivedAt − Date`** (no `Age`): measured on the first live tick, a
   CDN hit's `Date` is the serve time; `Date + Age` would have shifted ETAs by ≈ 20 s (SPEC §5.2).
-- 2026-12-19 Interim logger keeps **all** predictions (`rows: "all"`, ≈ 190 MB/day locally): no
+- 2026-12-19 Interim logger keeps **all** predictions (`rows: "all"`, ≈ 180–250 MB/day locally): no
   trip grouping exists yet, and it is a superset of `next3`.
 - 2026-12-19 The interim logger also polls tram arrivals: zero predictions so far, so its rows
   settle Q6 without a separate probe.
+- 2026-12-19 Logger review fixes (SPEC §14.2): rows reach the spool before the previous bucket
+  is finished, and a spool that fails 10× becomes `.bad`, so one bad file can't stop logging; a
+  finished file is never overwritten (`.N` suffix after a clock step back); `/healthz` also needs a
+  usable fetch within 3 min; status rows commit only once written; base image pinned.
 - 2026-12-19 Ingest runs TypeScript directly on Node 22 (type stripping), no build step;
   `allowImportingTsExtensions` in its tsconfig. The Docker image has no npm dependencies.
 - 2026-12-19 Phase 6 converters (ROUTING.md §2.1): our own TS readers for NROD JSON and TxC; GPL
@@ -141,7 +147,7 @@ the engines and writes the logs, and the Worker + DO only store and fan out. The
 
 - **Now (before Mon 21 Dec)**: start the interim logger on the OptiPlex
   (`services/ingest/README.md`); optionally put `TFL_APP_KEY` in `services/ingest/.env`
-  (api-portal.tfl.gov.uk). Merge PR #1.
+  (api-portal.tfl.gov.uk). Merge PR #2.
 - Phase 2.1: R2 bucket `hum-obs` (free tier), lifecycle rule on `obs/` at 100 days, an R2 API
   token scoped to that bucket (object read and write) in `services/ingest/.env`.
 - Phase 2.3: `INGEST_TOKEN` (`openssl rand -base64 32`) in `services/ingest/.env` and as a

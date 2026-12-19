@@ -1,6 +1,6 @@
 // @hum/engine: pure position logic (no I/O). Design: docs/SPEC.md §5.
-// One poll: normalise → buildTrips → locate (resolve + place). The tracker
-// across polls comes next (SPEC §5.2 step 5).
+// Per poll: normalise → buildTrips → Tracker.update (locate: resolve + place,
+// then matching, smoothing and holds across polls; SPEC §5.2).
 export { loadNetwork, journeyIds, type Network } from './network.ts';
 export {
   clockOffset,
@@ -13,3 +13,13 @@ export {
 export { buildTrips, type Stop, type Trip } from './trips.ts';
 export { locate, type Located, type Locations } from './locate.ts';
 export type { ResolveMemory } from './resolve.ts';
+export {
+  FLAG_DWELL,
+  FLAG_STALE,
+  FLAG_UNCERTAIN,
+  flagsOf,
+  Tracker,
+  type Arrival,
+  type TrackResult,
+  type Train,
+} from './tracker.ts';

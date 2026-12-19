@@ -15,6 +15,12 @@ export interface Located {
   fraction: number;
   /** Whole seconds to the segment's `to`; 0 = due, -1 = held at `from`. */
   eta: number;
+  /**
+   * When the train reaches the segment's `to` by the listings, epoch ms (the
+   * tracker smooths it); null while it waits at a first station with its
+   * departure unknown.
+   */
+  arrive: number | null;
   /** The trip's first listed station N, chosen among sibling ids. */
   n: number;
   uncertain: boolean;
@@ -91,6 +97,7 @@ export function locate(
         ...base,
         seg: r.seg,
         ...place(segment.runS, first.eta, now),
+        arrive: first.eta,
         leaving: false,
       });
       continue;
@@ -104,11 +111,25 @@ export function locate(
     if (dep === null || next === null || !onward) {
       // Only N listed: the train waits at N, its departure unknown.
       if (!r.atStart) {
-        out.placed.push({ ...base, seg: r.seg, fraction: 1, eta: 0, leaving: false });
+        out.placed.push({
+          ...base,
+          seg: r.seg,
+          fraction: 1,
+          eta: 0,
+          arrive: first.eta,
+          leaving: false,
+        });
       } else if (journey || first.eta - now > DEPART_SOON_MS) {
         out.pending.push(trip);
       } else {
-        out.placed.push({ ...base, seg: r.seg, fraction: 0, eta: -1, leaving: true });
+        out.placed.push({
+          ...base,
+          seg: r.seg,
+          fraction: 0,
+          eta: -1,
+          arrive: null,
+          leaving: true,
+        });
       }
       continue;
     }
@@ -122,6 +143,7 @@ export function locate(
       ...base,
       seg: next,
       ...place(onward.runS, dep + onward.runS * 1000, now),
+      arrive: dep + onward.runS * 1000,
       leaving: true,
     });
   }

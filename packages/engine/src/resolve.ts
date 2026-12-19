@@ -11,6 +11,8 @@ import type { Trip } from './trips.ts';
 export interface ResolveMemory {
   /** The trip's next station at the last poll. */
   prevN?: number | null;
+  /** Its segment P → N at the last poll, when that was not a guess. */
+  seg?: number | null;
 }
 
 export interface Resolved {
@@ -169,6 +171,10 @@ export function resolve(
   if (!chosen && memory?.prevN != null) {
     const prevN = memory.prevN;
     chosen = narrow(top, (c) => c.prev === prevN);
+  }
+  if (!chosen && memory?.seg != null) {
+    const seg = memory.seg;
+    chosen = narrow(top, (c) => net.patterns[c.pattern]?.segs[c.at - 1] === seg);
   }
   // Drop the branches whose timing rules out a train running through them; a
   // train that cannot have come through any of them starts at N.

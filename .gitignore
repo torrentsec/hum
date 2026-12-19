@@ -31,3 +31,6 @@ Thumbs.db
 
 # --- Raw API captures (only trimmed fixtures under packages/*/test/fixtures are committed) ---
 fixtures/raw/
+
+# --- Perf traces (perf-profiler agent) ---
+apps/web/perf/

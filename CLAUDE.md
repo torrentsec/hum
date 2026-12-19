@@ -37,6 +37,8 @@ tools/              tests for repo tooling (the Claude hooks)
   One branch per phase, PR at the end of the phase, Daniel merges.
 - Hooks: prettier + eslint --fix run after every edit; the affected packages are typechecked on stop.
 - Write files with Write/Edit, not shell heredocs: the Bash guard scans the whole command text.
+  Messages that name env files go via `git commit -F <file>` / `--body-file` (also scanned).
+  Search with `rg` or `git grep` (recursive `grep` is blocked: it reads ignored env files).
 - Never name source files `*secret*`: Read/Edit of such paths is denied.
 
 ## Hard constraints (non-negotiable)
@@ -54,6 +56,7 @@ tools/              tests for repo tooling (the Claude hooks)
 ## How to work
 
 - Plan before code on anything non-trivial; engine and DO design changes go in docs/SPEC.md first.
+- Data sources, overlays and history logging: SPEC §12–14; prediction algorithms: docs/RESEARCH.md.
 - Never paste raw API JSON, lockfiles, generated GeoJSON or minified files into context. Use the
   `api-scout` agent, `jq`, `head -c`, `wc`.
 - Agents: `api-scout` (probe an endpoint), `test-runner` (noisy test runs), `reviewer` (phase diff

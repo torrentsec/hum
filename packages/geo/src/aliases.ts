@@ -6,7 +6,10 @@ import { normaliseName } from './names.ts';
 import type { NetLine, NetStation } from './network.ts';
 
 /** line id → alias text (as seen) → NaPTAN id. */
-export const MANUAL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+export const MANUAL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // ✅ 2026-12-19: "Between Heathrow Terminal 4 and Heathrow Terminal 2,3".
+  piccadilly: { 'Heathrow Terminal 2,3': '940GZZLUHRC' },
+};
 
 /** Resolves the table to station indexes, keyed by normalised alias. Throws on a stale entry. */
 export function buildAliases(

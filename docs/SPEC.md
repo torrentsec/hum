@@ -429,6 +429,16 @@ parenthetical suffixes (✅ `Hammersmith (Dist&Picc Line)`), and accept a unique
 prefix for truncated strings (✅ `"…and Kings Cross St. P"`). Match per line
 against station names and a small alias table in `packages/geo`.
 
+✅ Checked live with `pnpm --filter @hum/geo check:locations` (2026-12-19, 3,654
+named tube locations): 96 % match a station on the train's own line, with one
+alias (Piccadilly "Heathrow Terminal 2,3"). The rest are stations a line runs
+through without stopping (Piccadilly past Ravenscourt Park, Stamford Brook and
+Chiswick Park; Metropolitan past Neasden), junctions ("North Acton Junction",
+"Woodford Junction"), an ambiguous "Dagenham", a typo ("Plaform 1"), and a few
+names off the train's line. For those the parser tries station names on any line
+and uses the place only if it lies on one of the train's own segments; otherwise
+it gives no override. Accept `Pla?t?f?orm` when stripping platforms.
+
 Use in the engine: when the parsed segment clearly differs from the resolved one
 (different segment, both ends known on this line), prefer the parsed segment; an
 "At" class holds the train at that station. The raw string is kept for the tooltip

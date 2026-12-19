@@ -6,7 +6,7 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 **Phase 0 (Bootstrap) is done and waiting at its checkpoint.** Daniel must approve the plan,
 the engine design (docs/SPEC.md §5), the scope additions (SPEC §12–14, docs/RESEARCH.md) and the
-proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z90`.
+proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z90`, draft PR #1.
 
 ## Phases
 

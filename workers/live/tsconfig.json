@@ -1,5 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "lib": ["ES2023"], "types": ["./worker-configuration.d.ts"] },
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "allowImportingTsExtensions": true,
+    "types": ["./worker-configuration.d.ts"]
+  },
   "include": ["src", "test", "worker-configuration.d.ts"]
 }

@@ -5,15 +5,26 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
   "send_metrics": false,
-  // The web app, served by this Worker (SPEC §15 C2). Static asset requests are
-  // free and don't count against the Workers request limit. Build it first:
-  // `pnpm --filter @hum/web build`.
-  "assets": { "directory": "../../apps/web/dist" },
+  // The web app is on Cloudflare Pages (project `hum`; SPEC §15 C2, changed
+  // 2026-12-19), so this Worker serves only the live routes (SPEC §4.1).
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE", "class_name": "LiveMap" }],
+  },
+  // SQLite-backed: the only Durable Object storage on the free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveMap"] }],
+  "vars": {
+    // Browser origins allowed to open the WebSocket and read /snapshot, /health.
+    "ORIGINS": "https://hum-673.pages.dev,http://localhost:5173",
+  },
   // Worker Previews (`wrangler preview --name <branch>`): each Preview gets its
-  // own Durable Object namespace. Preview-only vars and bindings go here.
-  "previews": {},
-  // Phase 2 adds: the LiveMap Durable Object binding + new_sqlite_classes
-  // migration, and vars. The one secret (INGEST_TOKEN) is set by Daniel with
-  // `wrangler secret put`; locally it lives in .dev.vars. The Worker calls no
-  // upstream API: TfL and NR keys live only on the home server (SPEC §2).
+  // own Durable Object namespace and storage.
+  "previews": {
+    "vars": {
+      "ORIGINS": "https://*.hum-673.pages.dev,https://hum-673.pages.dev,http://localhost:5173",
+    },
+  },
+  // The one secret, INGEST_TOKEN, is set with `wrangler secret put` (production,
+  // Daniel) or `wrangler preview secret put` (Previews); locally in .dev.vars.
+  // The Worker calls no upstream API: TfL and NR keys live only on the home
+  // server (SPEC §2).
 }

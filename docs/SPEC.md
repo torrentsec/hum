@@ -280,8 +280,16 @@ group:
    destination. Links are taken cheapest first without cycles; an isolated slot is
    then inserted between two linked ones where it fits, and the pieces of one
    vehicle are joined tail → head with unlimited slack (the same train, later). A
-   repeated station starts a new trip unless a pattern revisits it (loops).
-3. Each trip is keyed `lineId:vehicleId:destination` (`#2`, `#3` for repeats) within
+   repeated station starts a new trip unless a pattern revisits it (loops). ✅ A
+   stop may be listed up to 30 s earlier than the stop before it (TfL's ETAs are
+   sometimes out of order: Northern 030, East Finchley +165 s, Highgate +154 s).
+   ✅ A destination that no pattern reaches from a station is ignored there
+   (Northern line trains reversing at Battersea Power Station already show Mill
+   Hill East).
+3. A trip without a vehicle id whose next stop is a stop of a trip with one (same
+   station, within 20 s) is the same train listed twice and is dropped (✅
+   Piccadilly 167 at Rayners Lane).
+4. Each trip is keyed `lineId:vehicleId:destination` (`#2`, `#3` for repeats) within
    the poll; the tracker matches trips across polls by that key first, then by
    nearest forward position on the same line (destinations can change mid-trip).
 
@@ -314,9 +322,9 @@ the trip's **future stops**.
    Kennington loop, Hainault loop): match on the **occurrence** of N consistent with
    the future stops and memory, never the first occurrence by default.
 
-**4. Position.** Smooth first: for the same (train, N) as last poll,
-`etaS = etaS_prev + 0.5 · (etaAbs − etaS_prev)`; otherwise `etaS = etaAbs`. Then
-`remaining = etaS − now` (s). With `runS` of the segment:
+**4. Position** (`locate`, `place`). With `remaining = arrive − now` (s), where
+`arrive` is when the train reaches the segment's end (N's ETA when approaching N,
+smoothed across polls in step 5), and `runS` of the segment:
 
 ```
 fraction = clamp(1 − remaining / runS, 0, 1)
@@ -347,34 +355,53 @@ That formula is for a train **approaching N** on P → N. The other cases (`loca
   the H&C. Placed: 400 tube, 35 DLR, 63 Overground, 44 Elizabeth line; 6 %
   uncertain, none unresolved.
 
-**5. Track** (state across polls, keyed by trip):
+**5. Track** (`Tracker`, state across polls):
 
-- **Forward progress on the segment graph.** Progress is compared by walking the
-  directed segment graph forward from the previous segment (not by pattern
-  position, which differs between patterns). A new poll may only move a train
-  forward. If the new position is behind the previous one, keep the previous
-  position with `eta = -1` (the train waits instead of reversing).
+- **Matching.** Each placement continues at most one train of the last poll,
+  cheapest first. Candidates share the line and vehicle id; a placement without
+  one may continue any id-less train of the line (+1.5 if its destination
+  changed: ✅ DLR destinations change on the Woolwich and Beckton branches). Cost
+  by where the new segment lies from the train's: same 0, another branch into the
+  same station 0.5 (a corrected guess), k segments ahead k (k ≤ 3), behind 5,
+  reversed 10, else no match. Id-less trains are followed forward only (behind
+  one is the next train), except one segment back from where one was held at P:
+  a train held at P may really have been short of P. Ties go to the same trip
+  key. Resolve memory (step 3a) is passed by trip key, for trains with a vehicle
+  id only (`#n` keys of id-less trips shift as trains come and go), and gives the
+  last segment only when it was not a guess.
+- **Smoothing** on the same segment: `arrive`, when the train reaches the
+  segment's end (from `locate`), moves halfway to the new value
+  (`arrive += 0.5 · (new − arrive)`); the position is recomputed from it.
+- **Never backwards.** On the same segment the fraction never decreases; a
+  placement behind the train's segment keeps the old position with `eta = -1`
+  (the train waits instead of reversing).
 - **Same trip, new pattern.** A destination update, a re-resolved `uncertain`
-  branch or a short-turn keeps the train id. A new trip (new id) starts only when
-  the new segment is the reverse of the old one or not reachable going forward
-  within 3 segments.
-- **Skipped stations.** With 30 s polls a train can pass 2+ short segments between
-  polls. Record interpolated arrival times (by `runS` share) for each skipped
-  station, so gap heat (§5.8) and the history log see every arrival. The client
-  glides through the intermediate segments in order.
-- **Vanishing.** Not seen this poll → keep it, advanced by its last `eta`, flag
-  `stale`. Unseen for 3 polls → `gone`. The client fades it out.
-- **Terminus dwell.** A train whose last N was a terminus (or its destination) with
-  `eta ≤ 90 s` and which then disappears is held **at the platform** (fraction 1,
-  flag `dwell`, `eta = -1`) for up to 20 min. Release, in order: (a) the same
-  `vehicleId` reappears on a trip starting there; (b) otherwise first-in-first-out
-  per terminus platform among held trains, one release per departing trip whose
-  pattern **starts** at that terminus (through trains never release one). On
-  release the new trip gets a new id and the held one goes `gone` together, so the
-  client cross-fades instead of jumping. Covers multi-platform termini and partial
-  terminators (Kennington loop, short-turn stations).
-- **Re-keying.** If a vehicle id changes but a new key appears within 1 station of a
-  vanished one on the same pattern, treat it as the same train (no fade).
+  branch or a short-turn keeps the id. A **reversal** (the same vehicle on the
+  reverse segment, e.g. at a terminus) starts a new id and ends the old one in the
+  same poll, so the client cross-fades.
+- **Skipped stations.** Every station passed between polls gets an arrival: the
+  first at the time it was due, the last when the train left it for the new
+  segment, the ones between by `runS` share. Gap heat (§5.8) and the history log
+  use them.
+- **Vanishing.** Not placed this poll → kept, advanced towards N by its last
+  `arrive` (never back), flag `stale`; gone on the 3rd poll in a row. A train
+  whose vehicle is still listed, on a trip `locate` left pending, waits instead
+  (`eta = -1`, not stale).
+- **Terminus dwell.** A train whose listings stop at a terminus (a pattern's end
+  or its destination) when it is there or due within 90 s is held **at the
+  platform** (fraction 1, `eta = -1`, flag `dwell`) for up to 20 min, and its
+  arrival is recorded. Release, in order: (a) its vehicle id reappears, matched
+  like any placement (normally reversed: new id, old one gone); (b) otherwise a
+  new trip that **starts** at that station (`atStart`) ends the train held there
+  longest (FIFO), through trains never. Covers multi-platform termini and the
+  Overground and Elizabeth line, whose journey ids change at every terminus.
+- **Re-keying** _(planned, not built: no case in the fixtures yet)_. If a vehicle
+  id changes but a new key appears within 1 station of a vanished one on the same
+  pattern, treat it as the same train (no fade).
+
+✅ On the 8 recorded polls (tube + DLR, 15:43–15:47, ≈ 240 trains): no train moves
+backwards, at most 2.5 % of trains per poll get a new id and 2.1 % end (trains
+entering service, terminus turns), and ≈ 300 arrivals are recorded.
 
 ### 5.3 Bearing
 

@@ -35,9 +35,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         trips (stop slots + path-cover chaining), segment resolution, placement (`locate`).
         Whole-London 15:42 tick: 400 tube, 35 DLR, 63 Overground, 44 Elizabeth line placed,
         0 unresolved, 6 % uncertain (SPEC §5.2 step 4).
-        Next: the tracker across polls (smoothing, memory, forward-only, stale/gone, terminus
-        dwell and release, skipped stations), on the 8-poll fixture; then `parseLocation()`
-        and the wire format.
+        Tracker across polls (SPEC §5.2 step 5): matching, smoothing, never backwards,
+        stale/gone, terminus dwell and FIFO release, skipped-station arrivals. 8 recorded polls:
+        ≤ 2.5 % new ids and ≤ 2.1 % gone per poll, no backwards moves.
+        Next: `parseLocation()` (§5.9) and the snapshot/delta wire format (§8); then 2.3.
   - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
         client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
@@ -81,8 +82,8 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 1. Daniel reviews the Phase 1 checkpoint (PR screenshots) and starts the interim logger on the
    OptiPlex (README steps) if not yet running.
-2. Phase 2.2 engine: the tracker across polls (SPEC §5.2 step 5) on the 8-poll fixture, then
-   `parseLocation()` (§5.9) and the snapshot/delta wire format (§8).
+2. Phase 2.2 engine: `parseLocation()` (§5.9) and the snapshot/delta wire format (§8), then
+   2.3 (ingest push → DO fan-out → client animation).
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
 3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
@@ -192,6 +193,11 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - 2026-12-19 Trips whose next station is further off than `2·runS + 120 s` are **pending**
   (not drawn) rather than held at P: they are later trips of a vehicle, trains at unlisted
   origins or duplicates under a second line. The tracker keeps known trains through gaps.
+- 2026-12-19 Tracker matching is a cheapest-first assignment by segment relation (same, ahead
+  k ≤ 3, sibling branch, behind, reversed), not by trip key: `#n` keys of id-less DLR trips
+  shift between polls, and keyed matching gave them each other's ids.
+- 2026-12-19 Re-keying of changed vehicle ids (SPEC §5.2 step 5) is deferred: no case in the
+  fixtures; revisit with logged data in Phase 2b.
 
 ## Open questions
 

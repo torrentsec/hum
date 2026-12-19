@@ -1,2 +1,89 @@
-// Hum web client entry. Built in Phase 1 (static map) and Phase 2 (live trains).
-export {};
+// Hum web client. Phase 1: the static dark map with every line (docs/SPEC.md §11).
+// Live trains arrive in Phase 2.
+
+import 'maplibre-gl/dist/maplibre-gl.css';
+import './app.css';
+import type { NetworkFile } from '@hum/geo';
+import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
+// MapLibre looks for its worker next to its own module, which bundling moves:
+// ship the (self-contained) worker file as an asset and point MapLibre at it.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { addNetworkLayers } from './map-layers.ts';
+import { baseStyle } from './style.ts';
+
+type Bounds = [[number, number], [number, number]];
+
+/** Greater London (SPEC §6.2's bbox): the first view on wide screens. */
+const LONDON: Bounds = [
+  [-0.51, 51.28],
+  [0.34, 51.7],
+];
+/** Roughly zones 1–4: the first view on portrait screens, where all of London is a thin strip. */
+const INNER: Bounds = [
+  [-0.3, 51.42],
+  [0.08, 51.6],
+];
+
+/** Attributions per SPEC §9; the basemap's own come from its TileJSON. */
+const ATTRIBUTION = [
+  'Powered by TfL Open Data',
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+  'Hum is an independent project, not affiliated with or endorsed by any transport operator.',
+];
+
+function showStatus(text: string): void {
+  const el = document.getElementById('status');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = false;
+}
+
+async function loadNetwork(): Promise<NetworkFile> {
+  const res = await fetch(`${import.meta.env.BASE_URL}geo/network.v1.json`);
+  if (!res.ok) throw new Error(`network: HTTP ${String(res.status)}`);
+  const body: unknown = await res.json();
+  if (typeof body !== 'object' || body === null || (body as { v?: unknown }).v !== 1) {
+    throw new Error('network: unsupported file version');
+  }
+  return body as NetworkFile;
+}
+
+setWorkerUrl(workerUrl);
+
+const map = new MapLibreMap({
+  container: 'map',
+  style: baseStyle(),
+  bounds: window.innerWidth < window.innerHeight ? INNER : LONDON,
+  fitBoundsOptions: { padding: 12 },
+  minZoom: 8,
+  maxZoom: 17.5,
+  maxBounds: [
+    [-1.4, 50.9],
+    [1.2, 52.1],
+  ],
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+  attributionControl: false,
+});
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+map.addControl(
+  new AttributionControl({ compact: true, customAttribution: ATTRIBUTION }),
+  'bottom-right',
+);
+
+// Lines go on as soon as the style is parsed, not on 'load': if the basemap's
+// tiles can't be reached, the lines still show.
+const network = loadNetwork();
+map.once('style.load', () => {
+  network
+    .then((net) => {
+      addNetworkLayers(map, net);
+      document.documentElement.dataset['network'] = net.hash;
+    })
+    .catch((error: unknown) => {
+      console.error(error);
+      showStatus('The line map could not be loaded. Try again in a moment.');
+    });
+});

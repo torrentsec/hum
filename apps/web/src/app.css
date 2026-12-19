@@ -1,0 +1,66 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0e13;
+  --text: #8b949e;
+  --text-strong: #b4bec9;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* Edge to edge (viewport-fit=cover); controls are padded by the safe areas below. */
+#map {
+  position: fixed;
+  inset: 0;
+}
+
+#status {
+  position: fixed;
+  top: max(1rem, env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  max-inline-size: calc(100vw - 2rem);
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: rgb(11 14 19 / 0.85);
+  color: var(--text-strong);
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+
+/* MapLibre's attribution control, quiet and dark. */
+.maplibregl-ctrl-bottom-right {
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: rgb(11 14 19 / 0.75);
+  color: var(--text);
+  font:
+    11px/1.4 system-ui,
+    sans-serif;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--text-strong);
+}
+
+.maplibregl-ctrl-attrib-button {
+  filter: invert(0.85);
+}
+
+/* A larger hit area for the (i) button on touch screens, without changing its look. */
+@media (pointer: coarse) {
+  .maplibregl-ctrl-attrib-button::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+}

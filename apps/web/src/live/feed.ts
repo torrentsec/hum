@@ -55,7 +55,12 @@ export function readFrame(
   if (m['type'] === 'hello' && typeof m['snap'] === 'object' && m['snap'] !== null) {
     const snap = m['snap'] as Snapshot;
     return {
-      event: { type: 'snapshot', snap, net: typeof m['net'] === 'string' ? m['net'] : snap.net, sent },
+      event: {
+        type: 'snapshot',
+        snap,
+        net: typeof m['net'] === 'string' ? m['net'] : snap.net,
+        sent,
+      },
       seq: snap.seq,
       resync: false,
     };

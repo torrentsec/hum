@@ -37,3 +37,6 @@ fixtures/raw/
 
 # --- Perf traces (perf-profiler agent) ---
 apps/web/perf/
+
+# Replay reports (Phase 2b)
+reports/

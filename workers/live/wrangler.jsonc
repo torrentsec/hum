@@ -9,6 +9,7 @@
   // own Durable Object namespace. Preview-only vars and bindings go here.
   "previews": {},
   // Phase 2 adds: the LiveMap Durable Object binding + new_sqlite_classes
-  // migration, and vars. Secrets (TFL_APP_KEY, INGEST_TOKEN) are set by
-  // Daniel with `wrangler secret put`; locally they live in .dev.vars.
+  // migration, and vars. The one secret (INGEST_TOKEN) is set by Daniel with
+  // `wrangler secret put`; locally it lives in .dev.vars. The Worker calls no
+  // upstream API: TfL and NR keys live only on the home server (SPEC §2).
 }

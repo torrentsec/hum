@@ -14,7 +14,8 @@ before relying on it. **Update this file whenever the API disagrees with it.**
 ## Auth and limits
 
 - ❓ Key passed as query param `app_key=<key>`; register at api-portal.tfl.gov.uk.
-  In code, read it from the Worker env (`env.TFL_APP_KEY`); never log full URLs.
+  In code, read it from services/ingest's environment (`TFL_APP_KEY`, from its env
+  file on the home server); never log full URLs. The Worker never calls TfL.
 - ❓ Registered key: 500 requests/min. Anonymous: much lower; fine for probes only.
 - ✅ 2026-12-19 Arrivals carry `cache-control: public, must-revalidate, max-age=30,
 s-maxage=60` and `age`/`x-cache: HIT` from a CDN. Prediction `timestamp`s were

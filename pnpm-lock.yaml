@@ -42,7 +42,7 @@ importers:
 
   packages/geo: {}
 
-  services/nr-ingest: {}
+  services/ingest: {}
 
   workers/live:
     devDependencies:

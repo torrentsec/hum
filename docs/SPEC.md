@@ -1,8 +1,9 @@
 # Hum: specification
 
-Status: **Phase 0 draft, awaiting Daniel's approval.** Items marked _(proposed)_
-change the original brief and are listed in §15; nothing proposed is built until
-approved. Items marked ❓ are unverified API facts to confirm with `api-scout`.
+Status: **approved by Daniel at the Phase 0 checkpoint (2026-12-19)**, with the
+decisions in §15 applied. Items marked _(proposed)_ were approved as proposed
+unless §15 says otherwise. Items marked ❓ are unverified API facts to confirm
+with `api-scout`.
 
 ---
 
@@ -31,76 +32,93 @@ class, 4× CPU throttle in DevTools as the proxy). Lighthouse mobile ≥ 90 (Pha
 
 Success criteria for v1: every running train is visible within ≈ 45 s of reality;
 no visible backward moves or jumps; delay/gap heat visibly matches disruption
-reported elsewhere; ≤ $5/month running cost.
+reported elsewhere; **$0/month** running cost (Cloudflare free tier + the home
+server, Q1).
 
 ## 2. Hard constraints
 
 - **Branding.** No TfL, Underground or National Rail names, roundels or logos in UI,
   metadata or assets. Never imply the app is official. Line and station names are
-  used only as plain descriptive text (see question Q2 in §15). Hum uses its own
-  colour palette, not the official line colours _(proposed, Q3)_.
+  used as plain descriptive text (Q2), and lines are drawn in their **official
+  line colours** (Daniel's decision, Q3); the "independent project" notice (§9)
+  stays on the About panel.
 - **Attributions** shown in the About panel and the map footer (§9).
-- **Secrets** (`TFL_APP_KEY`, NR credentials, `INGEST_TOKEN`) live only in
-  `.dev.vars` (local Worker), Wrangler secrets (deployed Worker and Previews) and
-  `services/nr-ingest/.env` (home server). They are gitignored, denied to Claude's
+- **Secrets**: `TFL_APP_KEY`, the NROD and Rail Data Marketplace credentials and
+  the R2 token live only in `services/ingest/.env` on the home server.
+  `INGEST_TOKEN` lives there and in `.dev.vars` (local Worker) and Wrangler
+  secrets (deployed Worker and Previews). The Worker itself never calls an
+  upstream API. They are gitignored, denied to Claude's
   Read/Edit tools and blocked in Bash by `.claude/hooks/guard-bash.mjs`. Daniel sets
   them; Claude asks.
 - **Git.** Commits authored as torrentsec; no AI attribution anywhere; small
   conventional commits; one branch per phase; a PR at the end of each phase; Daniel
   merges.
-- **Cost.** Cloudflare free or cheapest paid tier plus the home server (Dell
-  OptiPlex). Upstream calls per interval are constant, independent of user count.
-  Clients never call TfL or Network Rail.
+- **Cost.** Cloudflare **free tier only**, plus the home server (Dell OptiPlex):
+  Daniel's decision (Q1). No paid resource, ever, without his explicit OK.
+  Upstream calls per interval are constant, independent of user count. Clients
+  never call TfL or Network Rail.
 
 ## 3. Architecture
 
+Everything that calls an upstream API or runs an engine lives on the home server.
+Cloudflare, on the **free tier** (Q1), only stores the latest snapshot and fans it
+out.
+
 ```
-            TfL Unified API                         Network Rail open data
-          (arrivals, crowding)                       (TRUST via STOMP)
-                  ▲  5 GETs / 30 s                          │ push
-                  │                                         ▼
-┌─────────────────┴──────────────────┐     ┌──────────────────────────────┐
-│ workers/live (Cloudflare)          │     │ services/nr-ingest (Docker)  │
-│  Worker: routing, /crowding cache  │◄────┤  home server, always on      │
-│  DO "london" (SQLite, hibernation) │ POST│  STOMP → London filter →     │
-│   alarm 30 s → engine → snapshot   │ /ingest/nr every 15–30 s        │
-│   WS fan-out of deltas             │     │  engine (NR) → compact batch │
-└─────────────────┬──────────────────┘     └──────────────────────────────┘
-                  │ WebSocket (deltas) / GET /snapshot (fallback)
-                  ▼
-        apps/web (MapLibre + deck.gl), static assets on Cloudflare
-        loads /geo/network.v1.json once, dead-reckons between snapshots
+   TfL Unified API                      Network Rail open data (TRUST, SCHEDULE)
+   (arrivals, status, crowding, lifts)  Rail Data Marketplace (Darwin Push Port)
+          ▲ 4 GETs / 30 s + overlays            │ push (STOMP, Kafka)
+          │                                     ▼
+┌─────────┴─────────────────────────────────────────────────────┐
+│ services/ingest (Docker on the OptiPlex, always on)            │
+│  TfL poll → TfL engine ─────────┐                              │
+│  TRUST + Darwin → NR engine ────┴→ snapshot + delta (§8)       │
+│  history log → local disk → R2 `hum-obs` (§14)                 │
+└─────────┬─────────────────────────────────────────────────────┘
+          │ POST /ingest every 30 s (bearer INGEST_TOKEN)
+          ▼
+┌────────────────────────────────────┐
+│ workers/live (Cloudflare, free)    │
+│  Worker: routes + static web app   │
+│  DO "london": store + fan-out only │
+└─────────┬──────────────────────────┘
+          │ WebSocket (deltas) / GET /snapshot (fallback)
+          ▼
+  apps/web (MapLibre + deck.gl): loads /geo/network.v1.json once,
+  dead-reckons between snapshots
 ```
 
-| Package              | Runtime               | Role                                                                                 |
-| -------------------- | --------------------- | ------------------------------------------------------------------------------------ |
-| `packages/engine`    | pure TS, no I/O       | positions, tracking, heat, wire format. Shared by worker, ingest and client helpers. |
-| `packages/geo`       | Node, build time only | produces `apps/web/public/geo/*` from TfL, NaPTAN, CORPUS, BPLAN, OSM                |
-| `workers/live`       | Workers + one DO      | polling, state, fan-out, ingest endpoint, crowding proxy                             |
-| `services/nr-ingest` | Node 22 in Docker     | STOMP client, NR positions, POST batches                                             |
-| `apps/web`           | browser               | rendering, smoothing, UI                                                             |
+| Package                         | Runtime                      | Role                                                                                                         |
+| ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `packages/engine`               | pure TS, no I/O              | positions, tracking, heat, wire format. Used by ingest; small helpers shared with the client                 |
+| `packages/geo`                  | Node, build time only        | produces `apps/web/public/geo/*` from TfL, NaPTAN, CORPUS, BPLAN, OSM                                        |
+| `services/ingest`               | Node 22 in Docker (OptiPlex) | TfL polling, NR feeds (TRUST + Darwin, §7.5), both engines, overlay polling, history log, push to the Worker |
+| `workers/live`                  | Workers + one DO (free tier) | snapshot store, WebSocket fan-out, crowding cache, static assets                                             |
+| `apps/web`                      | browser                      | rendering, smoothing, UI                                                                                     |
+| `services/analytics` (Phase 2b) | Node in Docker (OptiPlex)    | nightly jobs: learned run times, roll-ups, deletions; the Phase 6 timetable build                            |
 
 Decided stack: pnpm monorepo, TypeScript strict (TS 6.0; see PROGRESS.md),
 Node 22, Vite, MapLibre GL, deck.gl, Wrangler, Vitest 4, ESLint 10 + Prettier.
 
-## 4. workers/live
+Trade-off accepted with Q1: the home server is a single point of failure for every
+live train (§4.3). The interim logger (Q8) is the first piece of `services/ingest`.
+
+## 4. Live pipeline: services/ingest → workers/live
 
 ### 4.1 Routes (Worker)
 
-| Route                   | Handler | Notes                                                                                       |
-| ----------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                             |
-| `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                   |
-| `POST /ingest/nr`       | DO      | `Authorization: Bearer <INGEST_TOKEN>`; constant-time compare; ≤ 256 KB                     |
-| `GET /crowding/:naptan` | DO      | live value from the DO's 5-min cache + typical day curve (§13.2); never a per-user TfL call |
-| `GET /health`           | DO      | last tick, train counts per mode, sockets, upstream status, `obs` log health (§14)          |
-| everything else         | assets  | the web app _(proposed: same Worker, §15 C2)_                                               |
+| Route                   | Handler | Notes                                                                                                         |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                                               |
+| `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                     |
+| `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below |
+| `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call        |
+| `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)  |
+| everything else         | assets  | the web app (same Worker, §15 C2)                                                                             |
 
-### 4.2 The Durable Object ("london")
+### 4.2 The ingest loop and the Durable Object
 
-One instance (`getByName('london')`), SQLite-backed, WebSocket Hibernation API.
-
-**Alarm loop (every 30 s).**
+**Ingest loop (services/ingest, every 30 s, aligned to :00 / :30 + 2 s).**
 
 1. Fetch arrivals for `tube`, `dlr`, `overground` and `elizabeth-line` in parallel
    (`/Mode/{mode}/Arrivals?count=-1`; ✅ one mode per call, a comma list returns 404).
@@ -115,47 +133,64 @@ One instance (`getByName('london')`), SQLite-backed, WebSocket Hibernation API.
    The engine needs neither: it uses `expectedArrival`, and direction comes from the
    resolved pattern. Trams: §5.6.
 2. Run the TfL engine (§5) with `now`, the previous tracker state and the network.
-3. Merge the latest NR batch, advanced to `now` (§7.3).
-4. Compute heat (§5.8), build the snapshot (§8), diff against the last broadcast,
-   send the delta to every socket (`ctx.getWebSockets()`), store the snapshot and
-   tracker state in SQLite.
-5. After the broadcast, append this tick's rows to the history buffer and flush a
-   finished 5-min file to R2 (§14). Its own try/catch: logging never delays or
-   breaks serving.
+3. Advance the NR engine's trains to `now` (§7).
+4. Compute heat (§5.8), build the snapshot and the delta (§8), and POST the
+   envelope to `/ingest` (8 s timeout, one retry). A failed push is never queued:
+   the next tick sends a fresh one.
+5. After the push, append this tick's rows to the history log (§14). Its own
+   try/catch: logging never delays or breaks serving.
 6. Overlay polls due this tick (§12): line status every 2 min, lifts every 3 min,
-   1/10 of the live-crowding stations (each station every 5 min). Each has its own
-   cache table and failure counter.
-7. Always reschedule in `finally`, aligned to the next :00 / :30 + 2 s.
+   1/10 of the live-crowding stations (each station every 5 min), typical crowding
+   curves weekly. Each has its own cache and failure counter; results ride the
+   next push.
+7. Always schedule the next tick in `finally`.
 
 A failed mode keeps its trains for up to 2 ticks (marked stale), then drops them.
 
-**No idle slow-down.** The history log (§14) needs every tick, so the alarm polls
-every 30 s whether or not anyone is watching. (An earlier draft slowed to 5 min
-when idle; logging makes that a false saving: the cost is constant either way,
-§10.) A hello after a quiet period is built from a fresh tick, never from a stored
-snapshot older than 35 s.
+**No idle slow-down.** The history log (§14) needs every tick, so ingest polls
+every 30 s whether or not anyone is watching. Upstream calls stay constant per
+interval whatever the audience.
 
-**Storage (SQLite).**
+**Ingest's local state** (SQLite file on the OptiPlex volume, survives restarts):
+
+```sql
+tracker(key TEXT PRIMARY KEY, net TEXT, value TEXT)  -- engine state, JSON
+headway(seg TEXT, band INTEGER, ewma_s REAL, n INTEGER, PRIMARY KEY (seg, band))
+```
+
+`band` = hour-of-week bucket (Europe/London), 168 values. Tracker rows hold array
+indices into one network build, so they carry its `net` hash and are discarded on
+restore when the hash differs (after a geo rebuild). `headway.seg` is the stable
+key `lineId:fromNaptan>toNaptan`, so learned headways survive rebuilds.
+
+**Push envelope** (JSON, ≈ 30–60 KB raw):
+`{"v":1,"seq":n,"sent":<ms>,"net":"<hash>","snap":"<Snapshot JSON text>","delta":"<Delta JSON text>","overlays":{…}|null,"health":{…}}`.
+`snap` and `delta` travel as pre-serialised strings, so the DO forwards them
+without re-encoding.
+
+**The Durable Object** (one instance, `getByName('london')`, SQLite-backed,
+WebSocket Hibernation API). It has no alarm, makes no upstream calls and runs no
+engine. On each push it:
+
+1. checks the token, `net` and `seq`;
+2. stores `snap`, `seq`, overlays and health in SQLite (one row write per push);
+3. sends the delta text to every socket (`ctx.getWebSockets()`).
+
+The handler must stay well inside the free plan's 10 ms CPU per invocation (§10);
+`/health` reports its measured CPU.
 
 ```sql
 snapshot(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER, ts INTEGER, net TEXT, body TEXT)
-tracker(key TEXT PRIMARY KEY, net TEXT, value TEXT)  -- engine state, JSON
-headway(seg TEXT, band INTEGER, ewma_s REAL, n INTEGER, PRIMARY KEY (seg, band))
-nr_batch(id INTEGER PRIMARY KEY CHECK (id = 1), ts INTEGER, body TEXT)
-obs_buffer(stream TEXT, seq INTEGER, row TEXT, PRIMARY KEY (stream, seq))  -- §14
+crowding(station TEXT PRIMARY KEY, live TEXT, typical TEXT, updated INTEGER)  -- §13.2
+meta(key TEXT PRIMARY KEY, value TEXT)  -- last push, ingest health
 ```
-
-`band` = hour-of-week bucket (Europe/London), 168 values. Snapshot and tracker
-rows hold array indices into one network build, so they carry its `net` hash and
-are discarded on restore when the hash differs (after a geo rebuild). `headway.seg`
-is the stable key `lineId:fromNaptan>toNaptan`, so learned headways survive
-rebuilds.
 
 **WebSocket protocol.** Server → client JSON text frames:
 
-- `{"type":"hello","v":1,"sent":<ms>,"net":"<network hash>","snap":<Snapshot>}` on connect.
-- `{"type":"delta","v":1,"sent":<ms>,"seq":n,"ts":…,"t":[…],"gone":[…],"heat":[…]}` per tick.
-- `sent` is the server's send time (epoch ms); clients sync their clock on it, never
+- `{"type":"hello","v":1,"sent":<ms>,"net":"<network hash>","snap":<Snapshot>}` on
+  connect, built by string concatenation from the stored snapshot.
+- `{"type":"delta","v":1,"sent":<ms>,"seq":n,"ts":…,"t":[…],"gone":[…],"heat":[…]}` per push.
+- `sent` is the DO's send time (epoch ms); clients sync their clock on it, never
   on `ts` (which can be older).
 - Client → server: `{"type":"resync"}` only (on a `seq` gap). Pings use
   `setWebSocketAutoResponse` so they never wake the DO.
@@ -165,13 +200,15 @@ If `net` differs from the client's cached network, the client refetches
 
 ### 4.3 Failure modes
 
-| Failure                   | Behaviour                                                                                |
-| ------------------------- | ---------------------------------------------------------------------------------------- |
-| TfL 5xx / timeout         | keep last positions, extrapolate ≤ 2 ticks, flag stale, then drop; banner after 90 s     |
-| NR batches stop (> 120 s) | NR trains fade out; About panel shows "rail feed paused"                                 |
-| DO evicted / redeployed   | restore tracker + snapshot from SQLite if `net` matches; alarm restarts on first request |
-| Alarm throws              | caught; logged; rescheduled (no runaway retries)                                         |
-| Client WS fails           | backoff 1 s → 30 s with jitter; meanwhile poll `/snapshot` every 30 s                    |
+| Failure                                           | Behaviour                                                                                                                                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TfL 5xx / timeout                                 | ingest keeps last positions, extrapolates ≤ 2 ticks, flags stale, then drops; banner after 90 s                                                                                |
+| NR feeds stop (> 120 s)                           | NR trains fade out; About panel shows "rail feed paused"                                                                                                                       |
+| **Home server or ingest down** (no push for 90 s) | clients see no delta for 90 s → "Live feed paused" banner; trains stop at their last ETA and dim; `/snapshot` serves the last snapshot with its age. The accepted Q1 trade-off |
+| Push fails (network)                              | not queued; the next tick pushes fresh state                                                                                                                                   |
+| DO evicted / redeployed                           | last snapshot restored from SQLite; the next push brings it current                                                                                                            |
+| Ingest restarts                                   | tracker restored from its local SQLite if `net` matches; log spool recovered (§14.2)                                                                                           |
+| Client WS fails                                   | backoff 1 s → 30 s with jitter; meanwhile poll `/snapshot` every 30 s                                                                                                          |
 
 ## 5. Position engine (TfL modes)
 
@@ -300,7 +337,7 @@ fraction; it is exact and costs no bytes _(proposed: dropped from the wire, §8)
 ### 5.4 Clock skew
 
 Absolute ETAs (`expectedArrival`) make the engine independent of response age, and
-`offset` (5.2.1) of TfL's clock. The DO's clock is the reference. The client
+`offset` (5.2.1) of TfL's clock. Ingest's clock (NTP-synced) is the reference. The client
 corrects its own clock from each message's `sent` (server send time, ms) vs its
 receive time (median of the last 5 messages), never from `ts`, and animates in
 server time.
@@ -314,13 +351,16 @@ same `(lineId, direction, destinationNaptanId)` into trips by ETA consistency
 `lineId:dest:firstEta`. Tracker memory then matches trips across polls by nearest
 predicted position on the same pattern. Part of Phase 2, with a DLR fixture.
 
-### 5.6 Trams (open, Q6)
+### 5.6 Trams (Q6: timetable dots)
 
 ✅ On 2026-12-19 at 06:15 (Saturday) the API returned **zero** tram predictions from
 `/Mode/tram/Arrivals`, `/Line/tram/Arrivals` and `/StopPoint/{tram stop}/Arrivals`,
-while trams are in service. Recheck during the day before concluding. If it holds,
-there is no live source: draw trams from the timetable as "scheduled" dots (flag 16,
-dimmer, labelled "scheduled" in the station sheet), or leave them out of v1.
+while trams are in service. Recheck during the day before concluding. **Decision
+(Q6): if it holds, draw trams from the timetable** as "scheduled" dots (flag 16,
+dimmer, labelled "scheduled" in the station sheet). Timetable source:
+`/Line/tram/Timetable/{stop}` ❓ (§6.4), probed in Phase 2; its version goes in the
+log header (`tfl-timetable`, §14.2). If daytime predictions turn up, trams are
+live like the other modes.
 
 ### 5.7 Required tests (recorded fixtures; see the record-fixture skill)
 
@@ -423,7 +463,7 @@ with Dijkstra on length. Output is ODbL (§9).
 - NR stations: NaPTAN `RailReferences` (TIPLOC, CRS, lat/lon).
 - Non-station timing points (junctions): BPLAN `LOC` easting/northing (OSGB36 →
   WGS84).
-- CORPUS: STANOX ↔ TIPLOC. Result: `stanox-london.json` for nr-ingest's filter
+- CORPUS: STANOX ↔ TIPLOC. Result: `stanox-london.json` for ingest's NR filter
   (Greater London polygon + 2 km buffer).
 
 ### 6.4 Segment run times and headways
@@ -444,17 +484,21 @@ The client builds MapLibre GeoJSON from it at runtime (no second copy).
 
 ## 7. National Rail (Phase 3)
 
-### 7.1 services/nr-ingest
+### 7.1 The NR side of services/ingest
 
-- Node 22, Docker Compose, `restart: unless-stopped`, on Daniel's OptiPlex.
-- STOMP durable subscription to `TRAIN_MVT_ALL_TOC` (TD in Phase 5), heart-beats
-  15 s, reconnect with backoff 1 s → 60 s + jitter; 60 s silence = reconnect.
+- Node 22, Docker Compose, `restart: unless-stopped`, on Daniel's OptiPlex: the
+  same container as the TfL loop (§4.2).
+- **NROD** (Q4: both sources): STOMP durable subscription to `TRAIN_MVT_ALL_TOC`
+  (TD in Phase 5), heart-beats 15 s, reconnect with backoff 1 s → 60 s + jitter;
+  60 s silence = reconnect. Daily SCHEDULE extract for the schedule join.
+- **Rail Data Marketplace** (Q4): Darwin Push Port consumer (Kafka), the same
+  reconnect rules; Darwin reference data daily.
 - Filter: keep a train while its `loc_stanox` or `next_report_stanox` is in
-  `stanox-london.json`. Drop TOCs the TfL feed already covers (London Overground,
-  Elizabeth line) so no train is drawn twice _(proposed, §15 C6)_.
-- Every 20 s: compute positions with `@hum/engine/nr`, POST one compact batch
-  (§8) to `/ingest/nr` with the bearer token. Retry once; never queue more than the
-  latest batch (state, not events).
+  `stanox-london.json`, or while Darwin has it calling at a London TIPLOC. Drop the
+  operators the TfL feed already covers (London Overground, Elizabeth line) so no
+  train is drawn twice (§15 C6).
+- Each 30 s tick the combined NR engine (§7.5) advances its trains to `now`; they
+  join the TfL trains in the same snapshot and push (§4.2).
 - Health: `/healthz` on localhost for Docker's healthcheck; logs to stdout.
 
 ### 7.2 Positions from TRUST
@@ -476,11 +520,45 @@ fraction 0 on the outgoing segment with flag `dwell` until `DEPARTURE`.
 
 TRUST reports only at some timing points, so segments are pairs of _reporting_
 points. Plan: Daniel records 2–3 weekdays of London TRUST on the home server
-before Phase 3 (`nr-ingest record`); `packages/geo` routes every observed
+before Phase 3 (`ingest record`); `packages/geo` routes every observed
 `(loc_stanox, next_report_stanox)` pair over the OSM graph and appends those
 segments to the network. Pairs not in the table at runtime: the train is shown at
 its last reported point (no interpolation) and the pair is logged for the next
 geo build.
+
+### 7.5 Combining TRUST and Darwin (Q4)
+
+Daniel's decision: use both NROD and the Rail Data Marketplace and fuse them in one
+NR engine (`@hum/engine/nr`, pure and test-first like §5). This is the design
+outline; the detail is written here at the start of Phase 3, before code.
+
+- **Join**: a TRUST activation (0001) carries `train_uid` + schedule start date; a
+  Darwin schedule carries `uid` + `ssd` (and its own `rid`). The same pair is the
+  same train. A train seen in only one feed is still drawn from that feed.
+- **What each feed is best at**:
+  - TRUST: actual times at timing points including junctions, and
+    `next_report_run_time` for interpolation (§7.2). Fast but sparse between
+    reporting points.
+  - Darwin: forecasts for every calling point ahead, actual times at stations,
+    platforms, cancellations with reasons, and `formationLoading` (§13.4).
+- **Evidence order** for a train's position: TD berth step (Phase 5) > TRUST actual
+  > Darwin actual > Darwin forecast > schedule. The newest evidence wins; when two
+  > events are within 30 s, the higher class wins.
+- **Between reports**: move towards the next point at Darwin's forecast time there
+  when that forecast is newer than the last TRUST report, otherwise use TRUST's
+  `next_report_run_time` (§7.2). The 0.97 cap and the never-backwards rule still
+  hold.
+- **Delay**: the newest actual's variation. When no actual is newer than 5 min,
+  use Darwin's forecast delay at the next station.
+- **Cancellations**: either feed cancelling the train, or its remaining calls,
+  removes it. Darwin's partial cancellations cut the pattern short.
+- **Logs**: `nr` rows record which feed each event came from (§14.1), so replay can
+  score each feed alone and fused.
+- **Tests** use recorded fixtures of both streams for the same trains:
+  - join rate;
+  - evidence order;
+  - conflicts (the feeds disagree by > 2 min);
+  - one feed silent (the other carries on).
 
 ### 7.4 TD (Phase 5)
 
@@ -494,7 +572,7 @@ per train _(proposed; the brief had per-train `modeIdx`, `bearing` and `ts`)_.
 
 ```ts
 type TrainTuple = [
-  id: number, // compact id assigned by the DO, stable for the train's life
+  id: number, // compact id assigned by ingest, stable for the train's life
   lineIdx: number, // network.lines index (mode derives from the line)
   segIdx: number, // network.segments index (directed)
   f: number, // fraction × 1000, integer 0..1000
@@ -548,34 +626,37 @@ option if profiling shows decode cost.
 | OpenStreetMap (NR track, basemap data) | ODbL 1.0                                    | "© OpenStreetMap contributors" linked to the copyright page (footer). The derived `network.v1.json` NR geometry is published under ODbL.                                          |
 | OpenFreeMap tiles                      | free, no limits, attribution required       | "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" (footer, MapLibre attribution control)                                                                                       |
 
+Darwin (B4) and the Network Rail station-lift API (B3) get a **text-only**
+attribution on the About panel, naming the source as their licences require,
+with no logo (Daniel, Q9). If a licence turns out to make a logo mandatory, that
+source is dropped.
+
 The app says plainly: "Hum is an independent project, not affiliated with or
 endorsed by any transport operator."
 
-## 10. Cost model
+## 10. Cost model: free tier only (Q1)
 
-Per-invocation CPU on the **Workers Free plan is 10 ms**, and Durable Objects have
-the same per-invocation CPU limit as Workers. The arrivals feeds are ✅ ≈ 4.3 MB of
-JSON per tick even off-peak (§4.2); `JSON.parse` alone takes tens of milliseconds,
-before the engine runs. That cannot fit in 10 ms.
+Daniel's decision: **$0**, Cloudflare's free plan plus the home server.
 
-| Option              | Where TfL polling + engine run                                        | Monthly cost                                                                             | Trade-off                                                     |
-| ------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| **A (recommended)** | DO on **Workers Paid**                                                | **$5 flat** (est. usage well inside the included 10M requests, 30M CPU-ms, 400k DO GB-s) | TfL trains keep working when the home server is down          |
-| B                   | home server (`services/ingest` polls TfL too); Worker is a thin relay | $0                                                                                       | home server becomes a single point of failure for every train |
+Why the TfL poll and the engines run on the home server: ✅ the free plan allows
+10 ms CPU per invocation, Durable Objects included. The arrivals feeds are ≈ 4.3 MB
+of JSON per tick even off-peak (§4.2), and `JSON.parse` alone takes tens of
+milliseconds.
 
-Estimate for A: alarm 2,880/day + NR batches 4,320/day + WS connects ≈ 0.3M DO
-requests/month; CPU ≈ 50 ms × 2,880/day ≈ 4.3M CPU-ms/month; DO duration ≈ 3 s
-wall × 2,880/day × 0.125 GB ≈ 32k GB-s/month. Static assets are free and unlimited.
-Outgoing WebSocket messages are free. Polling runs around the clock (no idle
-slow-down, §4.2), so these figures hold whatever the audience.
+| Free-plan limit (verified 2026-12-19)              | Hum's use                                                                       | Headroom / plan if exceeded                                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Worker requests: 100k/day                          | pushes 2,880/day + WS connects + `/snapshot` fallback polls + `/crowding` taps  | ≈ 30k visits/day. Static assets do not count                                                                                      |
+| DO requests: 100k/day                              | pushes 2,880/day + WS connects + incoming WS messages (billed 20:1)             | same order as above                                                                                                               |
+| DO duration: 13,000 GB-s/day                       | hibernated between pushes: ≈ 2,880 × ≤ 50 ms × 0.125 GB ≈ 18 GB-s/day           | ample                                                                                                                             |
+| CPU: 10 ms per invocation                          | push handler: parse a ≈ 50 KB envelope, one SQLite write, one `send` per socket | the per-socket send is the risk; measured in Phase 2. Above ≈ 6 ms, shard sockets across `london-0…n` DOs, each fed by the Worker |
+| DO SQLite storage: 5 GB                            | snapshot + crowding cache, < 10 MB                                              | ample                                                                                                                             |
+| R2: 10 GB-month, 1M Class A, 10M Class B per month | history log ≈ 2.5 GB/month, ≈ 7.7 GB at 90 days (§14.3); ≈ 25k uploads/month    | inside the free allowance (Q7)                                                                                                    |
 
-Scope additions: history log on **R2** ≈ 2.4 GB/month, steady state ≈ 9.8 GB at
-120-day retention, right at the 10 GB-month free allowance (§14.3; overage is
-cents). ≈ 25k Class A writes/month of 1M free. Overlay polling adds ≈ 60 TfL calls
-per minute (§12), still constant per interval. The SignalR push option (A1) must
-not run in the DO: an outbound WebSocket cannot hibernate, so it would keep the DO
-resident (128 MB × 86,400 s ≈ 11,000 GB-s/day ≈ 330k GB-s/month of the 400k
-included on Paid, and 85 % of the Free plan's 13,000 GB-s/day).
+Outgoing WebSocket messages are not billed. Upstream calls are constant per
+interval (§12) and come from the home server. Its electricity is the only running
+cost. If the audience ever outgrows the free caps, the fallbacks above come first;
+any paid plan needs Daniel's explicit OK. SignalR push (A1), if adopted, runs on
+the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
 
 ## 11. Client (apps/web)
 
@@ -605,7 +686,7 @@ included on Paid, and 85 % of the Free plan's 13,000 GB-s/day).
 
 ## 12. Data sources
 
-Every source is fetched by the DO, nr-ingest or a build script, never by clients.
+Every source is fetched by services/ingest or a build script, never by clients.
 ✅ = probed by `api-scout` on 2026-12-19 (fixtures in `fixtures/raw/`, gitignored).
 
 | Source                               | Endpoint / host                                                                       | Cadence                     | Shape (measured)                                                                                                                                                                                                                                                                                                | Phase   |
@@ -647,7 +728,10 @@ data is never described as live or real time.
   segment and is not explicitly listed as skipped.
 - Level (ours, since ✅ NUMBAT has no 1–6 scale): passengers per train =
   load ÷ trains in that slot, ÷ a nominal capacity per line → 1–6 at
-  ≤ 20/40/60/80/100/> 100 % (0 = no data). Capacity source: Q10.
+  ≤ 20/40/60/80/100/> 100 % (0 = no data). Capacity (decided, Q10): the published
+  capacity of each line's trains (seated + standing at the operator's planning
+  density), one cited figure per line in `packages/geo`, so "very busy" means the
+  same on every line.
 - Output `apps/web/public/geo/loading-{mon,twt,fri,sat,sun}.v1.bin`: `Uint8` per
   directed segment × 96 slots (the `[line, dir, seg, slot]` lookup, since a
   directed segment fixes line and direction). ≈ 1,214 × 96 = 117 KB raw per day
@@ -659,12 +743,12 @@ data is never described as live or real time.
 
 ### 13.2 Live station busyness (B2)
 
-- The DO polls `/crowding/{naptan}/Live` for every station that has live data,
+- Ingest polls `/crowding/{naptan}/Live` for every station that has live data,
   1/10 of the list per tick, so each is refreshed every 5 min. The snapshot carries
   `busy: [stationIdx, round(ratio × 100)]`; deltas carry changes.
 - Halo on the station dot scaled by the live ratio. The station panel shows "Now"
   (live estimate, with its `timeUtc`) against the typical curve for today (day
-  endpoint, fetched on first request and cached in the DO for 7 days).
+  endpoint, fetched weekly by ingest and pushed into the DO's `crowding` table).
 - `GET /crowding/:naptan` serves both from the DO cache: no per-user TfL call.
 
 ### 13.3 Step-free view (B3)
@@ -691,9 +775,10 @@ data is never described as live or real time.
    schedule start) ↔ snapshot train. If ≥ 95 % of loaded services join to exactly
    one train: per-coach bar in the train panel plus dot tint. Otherwise: station
    panel only. The decision and its numbers are recorded here.
-3. Consumer in nr-ingest; loading rows ride the normal batch POST and the log.
-4. Licence: NRE's Darwin licence (OGL-based ❓). Its attribution may need to name
-   the operator: Q9.
+3. Consumer in services/ingest (the combined NR engine, §7.5); loading rows ride
+   the snapshot and the log.
+4. Licence: the Darwin licence on the Rail Data Marketplace (OGL-based ❓). A
+   text-only attribution naming the source is approved (Q9, §9).
 
 ### 13.5 Line facts (B5, low priority)
 
@@ -704,19 +789,21 @@ December 2024. Lines without data show nothing. Air quality: skipped (§12).
 
 ## 14. History logging and prediction
 
-### 14.1 What the DO logs (Phase 2, first PR of the phase)
+### 14.1 What ingest logs (Phase 2, first PR of the phase)
 
-| Stream   | Rows                                                                                    | When                                                                                        |
-| -------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `tfl`    | `[t, veh, line, dir, nap, eta, dest, plat, loc]`                                        | each trip's **next 3 stops every tick**, **all** predictions on the first tick of each file |
-| `tfl`    | engine rows `[t, "e", train, seg, f1000, eta, flags]`                                   | every tick, once the engine runs                                                            |
-| `status` | `[t, line, severity, reason]`                                                           | on change only                                                                              |
-| `crowd`  | `[t, station, ratio1000]`                                                               | each live poll (B2 on)                                                                      |
-| `nr`     | `[t, train, stanox, event, actual, planned, variation, toc]`; later Darwin loading rows | each nr-ingest batch (Phase 3+)                                                             |
+| Stream   | Rows                                                                                                                     | When                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `tfl`    | `[t, veh, line, dir, nap, eta, dest, plat, loc]`                                                                         | each trip's **next 3 stops every tick**, **all** predictions on the first tick of each file |
+| `tfl`    | engine rows `[t, "e", train, seg, f1000, eta, flags]`                                                                    | every tick, once the engine runs                                                            |
+| `tfl`    | query rows `[t, "q", mode, offsetMs, age, n]`                                                                            | one per arrivals response: freshness, clock offset (§5.2), prediction count                 |
+| `status` | `[t, line, severity, reason]`                                                                                            | on change only                                                                              |
+| `crowd`  | `[t, station, ratio1000]`                                                                                                | each live poll (B2 on)                                                                      |
+| `nr`     | `[t, src, train, loc, event, actual, planned, variation, toc]`, `src` T (TRUST) or D (Darwin); later Darwin loading rows | each NR engine update (Phase 3+)                                                            |
 
 `t` = seconds since the file's `t0`; `veh`, `line`, `nap`, `dest`, `plat`, `loc`
-are indexes into per-file dictionaries; `dir` 0 none · 1 inbound · 2 outbound; `eta`
-= seconds from the tick to `etaAbs` (the `timeToStation` the per-mode feed omits).
+(and `mode` in query rows) are indexes into per-file dictionaries; `dir` 0 none ·
+1 inbound · 2 outbound; `eta` = seconds from the tick to `etaAbs` (§5.2, the
+`timeToStation` the per-mode feed omits).
 
 Why not every prediction every tick: ✅ measured on the 2026-12-19 capture,
 7,223 rows/tick → 531 KB gzipped per 5-min file → 4.6 GB/month, over the 3 GB
@@ -726,20 +813,29 @@ everything the replay metrics, run times, the Kalman filter and gap detection ne
 the full frame every 5 min (≈ 15 MB/day) gives conformal ranges their long
 horizons.
 
-nr-ingest sends its rows inside the existing `/ingest/nr` batch rather than
-writing to R2 itself: no extra credential on the OptiPlex, one writer and one retry
-path (≈ 1–3 KB more per batch).
+One process writes every stream: the TfL and NR loops both live in
+services/ingest, so there is one writer, one spool and one upload path.
+
+**Interim logger (Q8, from 21 Dec 2026).** The first piece of services/ingest:
+it polls the four arrivals feeds and line status and writes the same file format
+with `rows: "all"` (every prediction every tick) and `tt: []`. Files stay on the
+OptiPlex disk until R2 is set up, then upload unchanged. That is ≈ 150 MB/day of
+local disk, which is fine for a few weeks.
 
 ### 14.2 Files
 
 - Keys (UTC): `obs/tfl/YYYY/MM/DD/HHmm.ndjson.gz`, `obs/nr/YYYY/MM/DD/HHmm.ndjson.gz`,
-  `obs/status/YYYY/MM/DD.ndjson.gz` (the DO keeps the day's status rows in SQLite
-  and rewrites that object on each change, ≈ 20–100 writes/day).
-- Line 1 is a header, so every file decodes on its own:
-  `{"h":1,"schema":1,"stream":"tfl","rows":"next3","engine":"<engineVersion>",
-"net":"<hash>","tt":[{"src":"tfl-timetable","date":"2026-12-18","ver":"9f2c41d07ab3"}],
-"t0":<epoch ms>,"dict":{…}}`. `rows` is `next3` (§14.1) or `all` (every
-  prediction every tick).
+  `obs/status/YYYY/MM/DD.ndjson.gz` (ingest keeps the day's status rows and
+  rewrites that file on each change, ≈ 20–100 writes/day).
+- Line 1 is a header, so every file decodes on its own. `rows` is `next3`
+  (§14.1) or `all` (every prediction every tick):
+
+  ```json
+  {"h":1,"schema":1,"stream":"tfl","rows":"next3","engine":"<engineVersion>","net":"<hash>",
+   "tt":[{"src":"tfl-timetable","date":"2026-12-18","ver":"9f2c41d07ab3"}],
+   "t0":1766131200000,"dict":{"veh":[…],"line":[…],"nap":[…],"dest":[…],"plat":[…],"loc":[…],"mode":[…]}}
+  ```
+
 - **`tt` (timetable provenance)**, so routing (docs/ROUTING.md) and replay can
   later be evaluated against the exact timetable data in use:
   - One entry per timetable or schedule source the engine used for the rows that
@@ -765,18 +861,24 @@ path (≈ 1–3 KB more per batch).
   a nightly refresh), the writer starts a new section in the same file: a new
   header line with its own `dict`. Readers reset dictionaries and provenance at
   every header line, so no row is ever read against the wrong versions.
-- Rows go to `obs_buffer` (SQLite) each tick, so eviction loses nothing. The first
-  tick in a new 5-min bucket gzips (`CompressionStream`) and PUTs the finished
-  file, then deletes those rows. Day boundaries flush on time.
-- Failures never touch serving: the flush runs after the broadcast in its own
-  try/catch; failed files stay buffered and retry with backoff (30 s → 10 min);
-  beyond 30 min of buffer the oldest rows are dropped and counted. `/health` shows
-  `obs: {lastWrite, pending, dropped, failures}`; no write for 15 min →
-  `console.error("obs: no write for 15 min")` (Daniel can attach a Workers Logs
-  alert).
-- Tests: round-trip encode/decode, dictionaries, day-boundary flush, mocked R2
-  failure (serving unaffected, retry, drop count), and a bucket spanning a
-  timetable change (two sections, each row decoded with its own `tt`).
+- Each tick's rows are appended to a **spool** file per stream and bucket
+  (plain NDJSON on the OptiPlex volume, with a context line whenever `engine`,
+  `net` or `tt` changes), so a crash or restart loses nothing. The first tick in a
+  new 5-min bucket turns the previous spool into the finished file (dictionaries,
+  sections, gzip), writes it atomically (temp file + rename) under
+  `obs/…` on local disk, then deletes the spool. At start-up, leftover spools are
+  finished the same way.
+- Upload: finished files are PUT to R2 (`hum-obs`, S3 API, a token scoped to that
+  bucket, Q11) by a separate queue. Failures retry with backoff (30 s → 10 min)
+  and never touch polling or serving. Local copies are deleted 14 days after a
+  confirmed upload, and never before.
+- Health: ingest's `/healthz` and the Worker's `/health` (via the push) show
+  `obs: {lastWrite, lastUpload, pendingUploads, failures}`. No write for 15 min →
+  an error log line (Daniel can alert on it).
+- Tests: round-trip encode/decode, dictionaries, day-boundary flush, spool
+  recovery after a crash, mocked R2 failure (polling unaffected, retry, nothing
+  deleted before upload), and a bucket spanning a timetable change (two sections,
+  each row decoded with its own `tt`).
 
 ### 14.3 Storage (measured off-peak, × 1.3 for the daily mix)
 
@@ -785,102 +887,58 @@ path (≈ 1–3 KB more per batch).
 | `tfl` predictions (next 3 + full / 5 min) | ≈ 66     | ≈ 2.0     |
 | `tfl` engine rows (estimate)              | ≈ 9      | ≈ 0.27    |
 | `status`, `crowd`                         | < 1      | ≈ 0.02    |
-| `nr` TRUST (estimate)                     | 2–3      | ≈ 0.08    |
-| **Total**                                 | **≈ 78** | **≈ 2.4** |
+| `nr` TRUST + Darwin (estimate ❓)         | ≈ 8      | ≈ 0.24    |
+| **Total**                                 | **≈ 84** | **≈ 2.5** |
 
-Raw retention 120 days → ≈ 9.6 GB + aggregates ≈ 9.8 GB, at the edge of R2's
-10 GB-month free allowance (overage $0.0185/GB-month from 2027, so cents); 90
-days would hold ≈ 7.2 GB (Q7). Writes ≈ 25k Class A/month of 1M free. A nightly
-job (services/analytics on the OptiPlex) rolls raw files older than 120 days into
-`agg/` aggregates and deletes them; an R2 lifecycle rule on `obs/` at 130 days is
-the safety net. The holiday period (24 Dec – 2 Jan) is excluded from baselines.
+Raw retention **90 days** (Q7) → ≈ 7.5 GB + aggregates ≈ 7.7 GB, inside R2's
+10 GB-month free allowance. Writes ≈ 25k Class A/month of 1M free. A nightly job
+(services/analytics on the OptiPlex) rolls raw files older than 90 days into
+`agg/` aggregates and deletes them; an R2 lifecycle rule on `obs/` at 100 days is
+the safety net. The interim logger's `rows: "all"` files are downsampled to
+`next3` before upload if they would push storage over 9 GB. The holiday period (24 Dec – 2 Jan) is excluded from baselines.
 
 ### 14.4 Prediction
 
 Methods, papers, evaluation and status live in **docs/RESEARCH.md**. Rules: each
-algorithm is pure code in `packages/engine`, ships behind a feature flag (Worker
-var), and goes live only after beating the §5 baseline on the replay harness
+algorithm is pure code in `packages/engine`, ships behind a feature flag (an
+ingest setting), and goes live only after beating the §5 baseline on the replay harness
 (`pnpm replay --from --to --algo`, Phase 2b, offline, reading the R2 logs).
 
-## 15. Proposed changes and open questions (Phase 0 checkpoint)
+## 15. Phase 0 checkpoint: decisions (2026-12-19)
 
-Changes, with evidence:
+Daniel approved the plan, adding: **stick to the free tier for everything.**
 
-- **C1. Workers Paid ($5/month)** for the DO (§10). Evidence: Cloudflare limits
-  docs: free plan 10 ms CPU/invocation, DOs share Workers CPU limits. Option B
-  keeps $0 at the cost of resilience.
-- **C2. Serve apps/web from the same Worker (static assets) instead of Pages.**
-  Same origin (no CORS, WS on the same host), one deploy, static requests free and
-  unlimited, and a single `wrangler preview` gives one isolated URL including its own
-  DO state. Version URLs don't work for DO Workers, and a Pages preview can't pair
-  automatically with a Worker Preview.
-- **C3. Wire format**: per-snapshot `ts`; drop per-train `modeIdx` (derivable) and
-  `bearing` (derivable exactly); add `eta` + `flags` so clients glide without waiting
-  for the next snapshot (§8).
-- **C4. Attribution wording**: "Powered by TfL Open Data" per the TfL licence;
-  add OSM/ODbL, OpenFreeMap and NaPTAN attributions (§9).
-- **C5. Arrivals cadence**: ✅ one call per mode, 4 per 30 s in parallel (still
-  constant per interval). `/Line/{all ids}/Arrivals` is a working single-call
-  fallback but is slower (4.7 s vs ≤ 0.65 s) and larger.
-- **C6. Exclude Overground and Elizabeth line TOCs from TRUST** to avoid drawing a
-  train twice.
-- **C7. NR segments from recorded TRUST pairs** (§7.3): needs Daniel to run the
-  recorder for 2–3 weekdays before the Phase 3 geo build.
+| Proposed change                                         | Decision                                                                                                                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C1 Workers Paid ($5/month)                              | **Rejected: the $0 design** (Q1). TfL polling, the engines and logging run in services/ingest on the OptiPlex; the DO only stores and fans out (§3, §4, §10) |
+| C2 web app served by the same Worker                    | approved                                                                                                                                                     |
+| C3, C13 wire format                                     | approved (§8)                                                                                                                                                |
+| C4 attribution wording                                  | approved (§9)                                                                                                                                                |
+| C5 one arrivals call per mode                           | approved                                                                                                                                                     |
+| C6 Overground and Elizabeth operators not drawn from NR | approved                                                                                                                                                     |
+| C7 NR segments from recorded TRUST pairs                | approved; the recorder is `ingest record`                                                                                                                    |
+| C8 log next 3 stops + a full frame every 5 min          | approved                                                                                                                                                     |
+| C9 no idle slow-down                                    | approved                                                                                                                                                     |
+| C10 NR logs through `/ingest/nr`                        | superseded by Q1: one ingest process writes and uploads every stream (§14)                                                                                   |
+| C11 SignalR never in the DO                             | approved; the spike and any relay run on the OptiPlex                                                                                                        |
+| C12 NUMBAT gives counts, not levels                     | approved; capacity per Q10                                                                                                                                   |
 
-From the scope additions (2026-12-19):
+| Question                           | Answer                                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Q1 Workers Paid or $0              | **$0, always free**                                                                                                              |
+| Q2 names as plain descriptive text | yes                                                                                                                              |
+| Q3 own palette or official colours | **official line colours**                                                                                                        |
+| Q4 NROD or Rail Data Marketplace   | **both**, fused into one NR engine (§7.5)                                                                                        |
+| Q5 cloud hosts                     | noted; further hosts (`tiles.openfreemap.org`, `overpass-api.de`, the NaPTAN host) are requested when a session first needs them |
+| Q6 trams                           | timetable dots (§5.6)                                                                                                            |
+| Q7 R2 retention                    | **90 days**: bucket `hum-obs`, lifecycle rule on `obs/` at 100 days (§14.3)                                                      |
+| Q8 interim logger                  | yes: the first piece of services/ingest, running from 21 Dec (§14.1)                                                             |
+| Q9 text-only operator attribution  | yes (§9)                                                                                                                         |
+| Q10 NUMBAT capacity                | Daniel asked what this meant, so the call was made and recorded: published train capacities per line (§13.1)                     |
+| Q11 analytics container + R2 token | yes, provided it stays free (the OptiPlex and the R2 free tier)                                                                  |
 
-- **C8. Log each trip's next 3 stops every tick plus a full frame every 5 min**,
-  not every prediction every tick (§14.1). Evidence: full logging measured at
-  4.6 GB/month, over the 3 GB target; this layout ≈ 2.4 GB/month total.
-- **C9. No idle slow-down of polling** (§4.2): the log needs every tick.
-- **C10. nr-ingest logs through `/ingest/nr`**, not its own R2 token (§14.1).
-- **C11. SignalR push (A1) never runs in the DO.** An outbound WebSocket cannot
-  hibernate (Cloudflare DO docs) and would keep the DO resident (§10). The 1 h
-  spike runs as a local Node client measuring message rate, payload and lead time
-  over polling. If push wins, the client runs on the OptiPlex beside nr-ingest and
-  POSTs to the worker, with 30 s polling kept as the fallback. Otherwise it is
-  rejected and the reason recorded here.
-- **C12. NUMBAT gives passenger counts, not a 1–6 scale** (§12): the level is
-  derived from load per train ÷ capacity (§13.1).
-- **C13. Wire additions**: `loc` per train + `locs` strings (raw `currentLocation`
-  for the tooltip), `busy` for B2, `sent` (ms) on every message, `ts` in ms, `eta =
--1` for every hold (§8). The Kalman filter (§14.4) keeps the same wire: it feeds
-  `eta` from its position and speed.
-
-Questions for Daniel:
-
-- **Q1.** Approve C1 (Workers Paid) or prefer option B ($0)?
-- **Q2.** Is plain descriptive use of line and station names ("Northern", "Elizabeth
-  line", "Overground", "Tube") in the filter and station sheet acceptable, given no
-  logos, roundels or brand marks? Without it the line filter is unusable.
-- **Q3.** Own muted palette rather than the official line colours (safer for "never
-  imply official"), with lines still distinguishable?
-- **Q4.** Network Rail access: NROD or Rail Data Marketplace? Registering takes
-  days, so starting now avoids blocking Phase 3.
-- **Q5.** Cloud sessions need these hosts allowed: `api.tfl.gov.uk`,
-  `push-api.tfl.gov.uk`, `crowding.data.tfl.gov.uk` and `data.london.gov.uk` (now
-  allowed in the `hum` environment), later `tiles.openfreemap.org` (map
-  screenshots), `overpass-api.de` and the NaPTAN host (Phase 3).
-- **Q6.** Trams: the API returned no tram predictions at all (§5.6). If that holds
-  during the day, show trams as timetable-driven "scheduled" dots (dimmer, labelled
-  as scheduled), or leave trams out of v1?
-- **Q7.** R2 for the history log: create bucket `hum-obs`, bind it to the Worker
-  and add a lifecycle rule on `obs/` at 130 days? Cloudflare may ask for a payment
-  method to enable R2 even within the free tier ❓. Keep raw data 120 days
-  (≈ 9.8 GB, at the free-tier edge) or 90 days (≈ 7.2 GB)?
-- **Q8.** Start an interim logger on the OptiPlex now (a small Node script, same
-  file format, local disk, later uploaded) to capture the normal weekdays
-  21–23 Dec before the holiday period? Otherwise the first usable baseline days are
-  from Monday 4 January.
-- **Q9.** Darwin (B4) and the NR lift API (B3) may require naming the operator
-  in an attribution, or showing a logo. Allow a text-only attribution on the About
-  page as an exception? If a logo is mandatory, drop that source?
-- **Q10.** NUMBAT levels need a nominal capacity per train: use published
-  rolling-stock capacities (cited in `packages/geo`), or a scale relative to each
-  line's own busiest slot?
-- **Q11.** Phase 2b: a `services/analytics` container on the OptiPlex (nightly
-  learned run times, roll-ups, deletions) with an R2 API token scoped to `hum-obs`
-  (object read and write)?
+Still open: ❓ R2 may ask for a payment method on file even within the free tier;
+at this usage nothing is charged.
 
 ## 16. Phase 6: rail journey planner (after v1)
 

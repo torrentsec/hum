@@ -1,4 +1,3 @@
 # Template only. Daniel copies this to .dev.vars (gitignored) and fills in the values.
 # Never commit .dev.vars and never paste its values into chat.
-TFL_APP_KEY=
 INGEST_TOKEN=

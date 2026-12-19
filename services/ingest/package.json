@@ -1,0 +1,11 @@
+{
+  "name": "@hum/ingest",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Home-server container: arrivals polling, rail movement feeds, position engines and history log; pushes snapshots to the live Worker.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  }
+}

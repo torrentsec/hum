@@ -78,7 +78,7 @@ proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z9
   `includeCoAuthoredBy: false`.
 - 2026-12-19 Commit identity: `torrentsec <197302222+torrentsec@users.noreply.github.com>`, set in
   the repo's local git config (GitHub noreply, so no personal address is published).
-- 2026-12-19 Env templates: `workers/live/.dev.vars.example` and `services/nr-ingest/env.example`
+- 2026-12-19 Env templates: `workers/live/.dev.vars.example` and `services/ingest/env.example`
   (no leading dot, because Claude is denied `**/.env*`).
 - 2026-12-19 Bash guard (`.claude/hooks/guard-bash.mjs` + `lib/guard-rules.mjs`, 131 tests) fails
   closed and blocks recursive grep, dotfile globs, env dumps, force-adds, pushes to main, deploys

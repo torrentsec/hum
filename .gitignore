@@ -1,0 +1,33 @@
+# --- Secrets: never commit (see CLAUDE.md "Hard constraints") ---
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+*.pem
+*.key
+*secret*
+
+# --- Dependencies & build output ---
+node_modules/
+dist/
+build/
+.wrangler/
+.vite/
+coverage/
+*.tsbuildinfo
+worker-configuration.d.ts
+
+# --- Local / editor / OS ---
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.claude/settings.local.json
+.claude/worktrees/
+.playwright-mcp/
+
+# --- Raw API captures (only trimmed fixtures under packages/*/test/fixtures are committed) ---
+fixtures/raw/

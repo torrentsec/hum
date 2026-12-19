@@ -23,6 +23,8 @@ export interface Network {
   starts: readonly ReadonlySet<number>[];
   /** Per line: station indexes where some pattern ends. */
   ends: readonly ReadonlySet<number>[];
+  /** Line id → normalised alias → station index (`currentLocation` names, §5.9). */
+  aliases: Readonly<Record<string, Readonly<Record<string, number>>>>;
 }
 
 export function loadNetwork(file: NetworkFile): Network {
@@ -67,6 +69,7 @@ export function loadNetwork(file: NetworkFile): Network {
     next,
     starts,
     ends,
+    aliases: file.aliases,
   };
 }
 

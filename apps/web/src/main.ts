@@ -55,6 +55,8 @@ const map = new MapLibreMap({
   style: baseStyle(),
   bounds: window.innerWidth < window.innerHeight ? INNER : LONDON,
   fitBoundsOptions: { padding: 12 },
+  // The view lives in the URL (#zoom/lat/lon): a shared link opens on the same place.
+  hash: true,
   minZoom: 8,
   maxZoom: 17.5,
   maxBounds: [

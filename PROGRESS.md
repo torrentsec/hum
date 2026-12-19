@@ -34,6 +34,15 @@ proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z9
       view, B4 Darwin loading, B5 temperatures; 3.4 BOCPD (off by default), 3.6 crowding nowcast.
 - [ ] **Phase 5 – Polish**: TD berths, perf pass, Lighthouse ≥ 90, accessibility audit (incl. the
       step-free view), error/empty states, overnight mode, production deploy.
+- [ ] **Phase 6 – Rail journey planner** (docs/ROUTING.md, SPEC §16). **Do not start until Phase 5
+      has shipped and Daniel says go.** Only the log-header `tt` provenance is done now (SPEC §14.2).
+  - [ ] 6a Timetable pipeline: TxC + NROD SCHEDULE readers, change times, OSM walking, daily bundle
+        published and archived to R2, departures debug page (22–27 days).
+  - [ ] 6b `packages/router` McRAPTOR in a Web Worker, live adjustments, results UI, follow my
+        train, share URL, 500-query comparison (25–30 days). Flagged, preview first.
+  - [ ] 6c Plan B (MEAT on CSA), calibration report from replay, step-free routing with live lifts
+        (13–17 days; needs ≥ 6 weeks of logs overlapping archived bundles).
+  - [ ] 6d Optional: addresses from an offline OGL gazetteer, full ULTRA (6–8 + 8–12 days).
 
 ### Scope additions: effort (engineering days, rough)
 

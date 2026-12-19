@@ -26,7 +26,8 @@ glowing dots that glide; nothing jumps or teleports. Mobile first.
 **Performance target**: 60 fps with ≈ 600 trains on a mid-range phone (Moto G
 class, 4× CPU throttle in DevTools as the proxy). Lighthouse mobile ≥ 90 (Phase 5).
 
-**Non-goals for v1**: journey planning, accounts, buses, push notifications.
+**Non-goals for v1**: journey planning (a rail-only planner is Phase 6, after v1:
+§16, docs/ROUTING.md), accounts, buses, push notifications.
 
 Success criteria for v1: every running train is visible within ≈ 45 s of reality;
 no visible backward moves or jumps; delay/gap heat visibly matches disruption
@@ -734,8 +735,36 @@ path (≈ 1–3 KB more per batch).
 - Keys (UTC): `obs/tfl/YYYY/MM/DD/HHmm.ndjson.gz`, `obs/nr/YYYY/MM/DD/HHmm.ndjson.gz`,
   `obs/status/YYYY/MM/DD.ndjson.gz` (the DO keeps the day's status rows in SQLite
   and rewrites that object on each change, ≈ 20–100 writes/day).
-- Line 1 is a header: `{"h":1,"schema":1,"stream":"tfl","engine":"<engineVersion>",
-"net":"<hash>","t0":<epoch ms>,"dict":{…}}`, so every file decodes on its own.
+- Line 1 is a header, so every file decodes on its own:
+  `{"h":1,"schema":1,"stream":"tfl","rows":"next3","engine":"<engineVersion>",
+"net":"<hash>","tt":[{"src":"tfl-timetable","date":"2026-12-18","ver":"9f2c41d07ab3"}],
+"t0":<epoch ms>,"dict":{…}}`. `rows` is `next3` (§14.1) or `all` (every
+  prediction every tick).
+- **`tt` (timetable provenance)**, so routing (docs/ROUTING.md) and replay can
+  later be evaluated against the exact timetable data in use:
+  - One entry per timetable or schedule source the engine used for the rows that
+    follow. `src` comes from a fixed list:
+    - `tfl-route-sequence`: patterns (§6.1);
+    - `tfl-timetable`: run times and the tram timetable (§6.4, §5.6);
+    - `nr-ref`: CORPUS, BPLAN and NaPTAN rail references (§6.3);
+    - `nr-schedule`: NROD SCHEDULE;
+    - `darwin-ref`: Darwin reference data;
+    - `hum-tt`: the Phase 6 daily bundle.
+  - `date`: the date the source states (SCHEDULE extract date, TxC creation date),
+    otherwise the fetch date (`YYYY-MM-DD`).
+  - `ver`: the source's own version id where it has one, otherwise the first 12
+    hex digits of the raw download's sha256.
+  - `key` (optional): the R2 key of an archived copy. From Phase 6a, the day's
+    bundle lives at `tt/YYYY/MM/DD/<ver>.bin`.
+  - `[]` means no timetable data was used (raw feed only, e.g. the interim
+    logger).
+  - Provenance travels with the data. `packages/geo` writes a `sources` list into
+    `network.v1.json`, each later build step appends to it, and the writer copies
+    it into every header. `net` stays the hash of the whole build.
+- **Sections**: if `engine`, `net` or `tt` changes inside a 5-min bucket (a deploy,
+  a nightly refresh), the writer starts a new section in the same file: a new
+  header line with its own `dict`. Readers reset dictionaries and provenance at
+  every header line, so no row is ever read against the wrong versions.
 - Rows go to `obs_buffer` (SQLite) each tick, so eviction loses nothing. The first
   tick in a new 5-min bucket gzips (`CompressionStream`) and PUTs the finished
   file, then deletes those rows. Day boundaries flush on time.
@@ -746,7 +775,8 @@ path (≈ 1–3 KB more per batch).
   `console.error("obs: no write for 15 min")` (Daniel can attach a Workers Logs
   alert).
 - Tests: round-trip encode/decode, dictionaries, day-boundary flush, mocked R2
-  failure (serving unaffected, retry, drop count).
+  failure (serving unaffected, retry, drop count), and a bucket spanning a
+  timetable change (two sections, each row decoded with its own `tt`).
 
 ### 14.3 Storage (measured off-peak, × 1.3 for the daily mix)
 
@@ -851,3 +881,20 @@ Questions for Daniel:
 - **Q11.** Phase 2b: a `services/analytics` container on the OptiPlex (nightly
   learned run times, roll-ups, deletions) with an R2 API token scoped to `hum-obs`
   (object read and write)?
+
+## 16. Phase 6: rail journey planner (after v1)
+
+A rail-only planner (Tube, DLR, Overground, Elizabeth line, trams, National Rail
+inside Greater London) whose edge is reliability per change, estimated crowding,
+live step-free status, and the chosen train followed live on the map. Full design
+in **docs/ROUTING.md**:
+
+- 6a: timetable pipeline, change times, walking, daily bundle archived to R2;
+- 6b: McRAPTOR in a Web Worker, live adjustments, results UI;
+- 6c: Plan B, calibration, step-free routing with live lifts;
+- 6d (optional): addresses, full ULTRA.
+
+Not started until Phase 5 has shipped and Daniel says go.
+
+The only change made now is to the log: every file header records the timetable
+provenance it was produced with (`tt`, §14.2).

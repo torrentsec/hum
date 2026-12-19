@@ -30,6 +30,49 @@ describe('buildTrips', () => {
     expect(trips[0]?.stops[0]?.eta).toBe(T0 + 60_000);
   });
 
+  it('keeps one train whose ETAs are a few seconds out of order', () => {
+    const trips = buildTrips(
+      [
+        pred(net, 'l', 'B', 60, { dest: 'E' }),
+        pred(net, 'l', 'C', 150, { dest: 'E' }),
+        pred(net, 'l', 'D', 140, { dest: 'E' }),
+        pred(net, 'l', 'E', 260, { dest: 'E' }),
+      ],
+      net,
+    );
+    expect(trips.map((t) => t.stops.map((s) => ids(s.stations)[0]))).toEqual([
+      ['B', 'C', 'D', 'E'],
+    ]);
+  });
+
+  it('drops a train listed a second time without its vehicle id', () => {
+    const trips = buildTrips(
+      [
+        pred(net, 'l', 'C', 60, { dest: 'E' }),
+        pred(net, 'l', 'D', 180, { dest: 'E' }),
+        pred(net, 'l', 'C', 65, { dest: 'E', vehicle: null }),
+        pred(net, 'l', 'D', 300, { dest: 'E', vehicle: null }),
+      ],
+      net,
+    );
+    expect(trips.map((t) => t.key)).toEqual(['l:101:E']);
+  });
+
+  it('chains towards a destination no pattern reaches', () => {
+    // Trains reversing at a terminus may already show where they go after the
+    // next reversal (Northern line at Battersea Power Station).
+    const other = loadNetwork(
+      makeNetwork([
+        { id: 'm', patterns: [{ stops: ['P', 'Q', 'R'] }, { stops: ['R', 'Q', 'S'] }] },
+      ]),
+    );
+    const trips = buildTrips(
+      [pred(other, 'm', 'P', 60, { dest: 'S' }), pred(other, 'm', 'Q', 180, { dest: 'S' })],
+      other,
+    );
+    expect(trips).toHaveLength(1);
+  });
+
   it('keeps one train listed on two platforms as one stop', () => {
     const trips = buildTrips(
       [

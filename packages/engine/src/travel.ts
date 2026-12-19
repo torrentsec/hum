@@ -40,11 +40,22 @@ export interface Leg {
   fromStart: boolean;
 }
 
+/** Whether some pattern of the line reaches `dest` (or a sibling stop) from `a`. */
+function reaches(net: Network, line: number, a: number, dest: number): boolean {
+  return (net.linePatterns[line] ?? []).some((pi) => {
+    const stations = net.patterns[pi]?.stations ?? [];
+    const i = stations.indexOf(a);
+    return i >= 0 && stations.slice(i).some((s) => sameStop(net, s, dest));
+  });
+}
+
 /**
  * Ways from station `a` to station `b` on the line, one per pattern where `b`
  * follows `a` (the first `b` after each `a`), duplicates removed. With `dest`,
  * only patterns that reach the destination (or a sibling stop) at or after `b`:
- * a train never heads away from where it's going. Empty when no pattern runs
+ * a train never heads away from where it's going. A destination no pattern
+ * reaches from `a` is ignored (✅ Northern line trains reversing at Battersea
+ * Power Station show Mill Hill East, 2026-12-19). Empty when no pattern runs
  * from `a` to `b`, including `a === b` unless a pattern revisits it.
  */
 export function legs(
@@ -59,6 +70,7 @@ export function legs(
   const hit = t.memo.get(key);
   if (hit) return hit;
   const found = new Map<string, Leg>();
+  const to = dest !== null && reaches(net, line, a, dest) ? dest : null;
   for (const pi of net.linePatterns[line] ?? []) {
     const stations = net.patterns[pi]?.stations ?? [];
     const cum = t.cum[pi] ?? [];
@@ -66,7 +78,7 @@ export function legs(
       if (stations[i] !== a) continue;
       const j = stations.indexOf(b, i + 1);
       if (j <= i) continue;
-      if (dest !== null && !stations.slice(j).some((s) => sameStop(net, s, dest))) continue;
+      if (to !== null && !stations.slice(j).some((s) => sameStop(net, s, to))) continue;
       const leg = { t: (cum[j] ?? 0) - (cum[i] ?? 0), hops: j - i, fromStart: i === 0 };
       found.set(`${String(leg.t)}/${String(leg.hops)}/${String(leg.fromStart)}`, leg);
     }

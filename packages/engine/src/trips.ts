@@ -49,6 +49,13 @@ const LAYOVER_S = 1800;
 /** Extra slack above the scheduled time into the destination (terminating listings run long). */
 const TERMINAL_S = 300;
 /** No upper limit: joining two pieces of one vehicle's trip across a long hold. */
+/**
+ * How much earlier than the stop before it a stop may be listed and still be
+ * the same train: TfL's ETAs are sometimes out of order by seconds (✅ Northern
+ * 030: East Finchley +165 s, Highgate +154 s, 2026-12-19). The tolerance
+ * (`misfit`) still applies.
+ */
+const INVERSION_S = 30;
 const UNLIMITED_S = 1e9;
 
 /**
@@ -66,7 +73,7 @@ function linkCost(
   extraS = 0,
 ): number {
   const gapS = (b.eta - a.eta) / 1000;
-  if (gapS < 0) return Infinity;
+  if (gapS < -INVERSION_S) return Infinity;
   const toDest = dest !== null && b.stations.some((s) => sameStop(net, s, dest));
   let best = Infinity;
   for (const from of a.stations) {
@@ -282,5 +289,28 @@ export function buildTrips(preds: readonly Prediction[], net: Network): Trip[] {
       });
     }
   }
-  return trips;
+  return dropShadows(trips, net);
+}
+
+/**
+ * Drop trips without a vehicle id whose next stop is a stop of a trip with
+ * one: the same train listed twice (✅ Piccadilly 167 at Rayners Lane, also
+ * listed without an id at the same second, 2026-12-19).
+ */
+function dropShadows(trips: Trip[], net: Network): Trip[] {
+  const known = trips.filter((t) => t.vehicle !== null);
+  return trips.filter((t) => {
+    const first = t.stops[0];
+    if (t.vehicle !== null || !first) return true;
+    return !known.some(
+      (k) =>
+        k.line === t.line &&
+        (k.dest === null || t.dest === null || k.dest === t.dest) &&
+        k.stops.some(
+          (s) =>
+            Math.abs(s.eta - first.eta) <= SAME_STOP_MS &&
+            s.stations.some((a) => first.stations.some((b) => sameStop(net, a, b))),
+        ),
+    );
+  });
 }

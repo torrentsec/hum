@@ -38,7 +38,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         Tracker across polls (SPEC §5.2 step 5): matching, smoothing, never backwards,
         stale/gone, terminus dwell and FIFO release, skipped-station arrivals. 8 recorded polls:
         ≤ 2.5 % new ids and ≤ 2.1 % gone per poll, no backwards moves.
-        Next: `parseLocation()` (§5.9) and the snapshot/delta wire format (§8); then 2.3.
+        `parseLocation()` (§5.9, every recorded class), snapshot + delta encoders (§8: whole
+        London 6.8 KB gzipped), tracker save/restore keyed by network hash.
+        Next: 2.3, wiring the engine into `services/ingest` and the push to the DO.
   - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
         client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
@@ -82,8 +84,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 1. Daniel reviews the Phase 1 checkpoint (PR screenshots) and starts the interim logger on the
    OptiPlex (README steps) if not yet running.
-2. Phase 2.2 engine: `parseLocation()` (§5.9) and the snapshot/delta wire format (§8), then
-   2.3 (ingest push → DO fan-out → client animation).
+2. Phase 2.3: run the engine in `services/ingest` each tick (tracker state in its SQLite),
+   push the envelope to the DO (`/ingest`, needs `INGEST_TOKEN` from Daniel for a deployed
+   Preview; local `wrangler dev` can use a test token), WebSocket fan-out, client animation.
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
 3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
@@ -198,6 +201,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   shift between polls, and keyed matching gave them each other's ids.
 - 2026-12-19 Re-keying of changed vehicle ids (SPEC §5.2 step 5) is deferred: no case in the
   fixtures; revisit with logged data in Phase 2b.
+- 2026-12-19 `currentLocation` is used for branch choice only, never to override the ETA
+  position: it is as old as the prediction (30–60 s), and overriding would make trains lag
+  (SPEC §5.9, measured on the 15:42 tick).
 
 ## Open questions
 

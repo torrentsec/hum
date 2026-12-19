@@ -1,6 +1,7 @@
 // @hum/engine: pure position logic (no I/O). Design: docs/SPEC.md §5.
 // Per poll: normalise → buildTrips → Tracker.update (locate: resolve + place,
-// then matching, smoothing and holds across polls; SPEC §5.2).
+// then matching, smoothing and holds across polls; SPEC §5.2) → snapshot and
+// DeltaEncoder for the push (§8).
 export { loadNetwork, journeyIds, type Network } from './network.ts';
 export {
   clockOffset,
@@ -20,6 +21,9 @@ export {
   flagsOf,
   Tracker,
   type Arrival,
+  type TrackerState,
   type TrackResult,
   type Train,
 } from './tracker.ts';
+export { parseLocation, type Location } from './location.ts';
+export { DeltaEncoder, snapshot, type Delta, type Snapshot, type TrainTuple } from './wire.ts';

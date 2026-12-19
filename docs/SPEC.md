@@ -513,11 +513,19 @@ names off the train's line. For those the parser tries station names on any line
 and uses the place only if it lies on one of the train's own segments; otherwise
 it gives no override. Accept `Pla?t?f?orm` when stripping platforms.
 
-Use in the engine: when the parsed segment clearly differs from the resolved one
-(different segment, both ends known on this line), prefer the parsed segment; an
-"At" class holds the train at that station. The raw string is kept for the tooltip
-(wire: §8 `loc`). Debug metric on `/health`: share of trains whose parsed segment
-disagreed with the resolved one, per line, over the last hour.
+Use in the engine: **branch choice only** (§5.2 step 3c), never an override of the
+ETA-based position. ✅ The text is as old as the prediction (`timestamp` 30–60 s),
+while positions are projected to `now` from absolute ETAs. On the 15:42 whole-London
+tick the parsed place agreed with the placed tube train for 180 trains and
+disagreed for 34, mostly one segment behind (the train has moved on since). "At
+Platform" was on 166 trains: 67 held at that station, while for 99 the next stop's
+ETA already had the train under way. Overriding would make trains lag. The raw string
+is kept for the tooltip (wire: §8 `loc`). Debug metric on `/health` _(proposed)_:
+share of trains whose parsed segment disagrees with the placed one, per line, over
+the last hour.
+
+✅ Classes beyond the table above, in the same capture: `In between X and Y`
+(between), `Around X` and `North of X` (near), and a bare `X Platform N` (at X).
 
 ✅ Names that normalise alike on one line (reported by `build:tfl`): Circle
 "Paddington" and "Paddington (H&C Line)" (two stations), and Mildmay's two
@@ -735,7 +743,12 @@ full (it is tiny). `locs` adds ≈ 600 short strings to a hello (≈ 4 KB gzippe
 estimate); deltas carry only the changed ones.
 
 Budget arithmetic: 600 trains × ≈ 28 bytes of JSON ≈ 17 KB raw, ≈ 6 KB gzipped,
-comfortably under 40 KB. A binary encoding (Int32/Uint16 arrays) is a Phase 5
+comfortably under 40 KB. ✅ Measured (`packages/engine/src/wire.ts`): the 15:42
+whole-London snapshot, 540 trains, is 21 KB raw and 6.8 KB gzipped. Deltas on the
+8-poll sequence (≈ 240 trains) carried 108–200 trains each, 1.7–3.2 KB gzipped: ETA
+revisions move most trains by more than 2 % or 5 s every poll. A client extrapolates
+linearly to f = 1000 over `eta` seconds and holds when `eta ≤ 0`; the encoder decides
+"changed" against that same extrapolation. A binary encoding (Int32/Uint16 arrays) is a Phase 5
 option if profiling shows decode cost.
 
 ## 9. Licences and attributions

@@ -60,6 +60,23 @@ work on `/Line/Mode/...`).
   - ✅ `vehicleId` blank for **all** DLR predictions and 22/2,785 tube ones; present
     for Overground and Elizabeth line. DLR needs the trip-chaining fallback
     (docs/SPEC.md §5.5).
+  - ✅ Overground and Elizabeth line `vehicleId`s are **journey** ids
+    (`202612198737786`), one per journey, not per train. A journey that hasn't
+    started lists its origin at a placeholder ETA ≈ 50 s in the past however far
+    off it leaves; time it by the second stop. They also keep listing stations
+    the train has left (ETAs down to −8 min). SPEC §5.2 steps 3b and 4.
+  - ✅ One train under sibling ids on the Elizabeth line: 910GLIVST + 910GLIVSTLL,
+    910GPADTON + 910GPADTLL (same parent hub). Termini are sometimes listed a
+    second time with no direction, minutes off (Hammersmith H&C, Clapham Junction
+    Mildmay).
+  - ✅ The tube lists **arrivals only**: no departure from an origin terminus
+    (Aldgate, Upminster); a train there shows as due (≈ −10 to −35 s) at the
+    terminus, often with the next trip's destination already set.
+  - ✅ The same Metropolitan train can be listed under `hammersmith-city` too
+    (vehicle ids 401, 413, 435-437 at Liverpool Street, 15:42).
+  - ✅ ETA gaps between a train's consecutive stops vs distance-based `runS`:
+    gap − t p5 −73 s, median +18 s, p95 +103 s; far-ahead stops are a flat 60 s
+    apart.
   - ✅ `timestamp` is prediction age, not clock skew (38–58 s old at fetch). Use
     `expectedArrival` as an absolute time and the HTTP `Date` header for skew:
     offset = receive time − `Date`. ✅ The CDN sets `Date` to the serve time on a hit,
@@ -76,6 +93,8 @@ work on `/Line/Mode/...`).
     "Kings Cross St. Pancras", "&" vs "and", stationName suffixes
     ("Hammersmith (Dist&Picc Line)") missing from the text. Parser: SPEC §5.9.
   - ❓ Trains waiting at a terminus often have no predictions at all.
+  - ❓ Windrush: several journeys share one placeholder listing at Dalston
+    Junction (≈ −56 s, no direction, no destination). Treated as pending.
 
 ## Line geometry and stop order
 

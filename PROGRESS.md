@@ -31,8 +31,13 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         once trips exist, `/healthz` obs block, R2-failure tests. The writer and format exist.
   - [ ] 2.2 Engine in ingest, test-first: normalise (offset = receivedAt − Date), trips, segment
         resolution, tracker (SPEC §5.2), `parseLocation()` with one fixture per class (A2, §5.9).
-        Done: network lookups, normaliser, fixtures (whole London; 8 polls of tube + DLR).
-        Next: trips (same-parent stations within ±20 s are one stop slot), resolve, position.
+        Done: network lookups, normaliser, fixtures (whole London; 8 polls of tube + DLR),
+        trips (stop slots + path-cover chaining), segment resolution, placement (`locate`).
+        Whole-London 15:42 tick: 400 tube, 35 DLR, 63 Overground, 44 Elizabeth line placed,
+        0 unresolved, 6 % uncertain (SPEC §5.2 step 4).
+        Next: the tracker across polls (smoothing, memory, forward-only, stale/gone, terminus
+        dwell and release, skipped stations), on the 8-poll fixture; then `parseLocation()`
+        and the wire format.
   - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
         client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
@@ -76,8 +81,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 1. Daniel reviews the Phase 1 checkpoint (PR screenshots) and starts the interim logger on the
    OptiPlex (README steps) if not yet running.
-2. Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
-   reach R2. Then 2.2, the engine, test-first against recorded fixtures.
+2. Phase 2.2 engine: the tracker across polls (SPEC §5.2 step 5) on the 8-poll fixture, then
+   `parseLocation()` (§5.9) and the snapshot/delta wire format (§8).
+   Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
+   reach R2.
 3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
    relation-member ways fix the last fallback pair, the Heathrow T4 loop (SPEC §6.1); offset lines that share one
    track (District/Circle/H&C) in Phase 5's visual pass.
@@ -176,6 +183,15 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   session proxy overwrites every `Authorization` header to api.cloudflare.com, which breaks the
   Workers Assets upload JWT (401). Preview-only (it costs Worker requests); the deploy skill
   has the details. Production uses the real assets config from Daniel's machine.
+- 2026-12-19 Engine trip chaining is a **min-cost path cover** with an asymmetric tolerance
+  (`0.2·t − 60 ≤ gap ≤ 2·t + 120`), not a fixed ±60 s: measured gaps run long (p95 +103 s)
+  and greedy in-order chaining split one tube train into 2.4 trips.
+- 2026-12-19 Overground and Elizabeth line ids name journeys (`journeyIds()`): their origin ETAs
+  are placeholders, so departures are timed from the second stop, and a due origin with
+  nothing else listed is pending; on the tube and DLR a due listing is a train at the platform.
+- 2026-12-19 Trips whose next station is further off than `2·runS + 120 s` are **pending**
+  (not drawn) rather than held at P: they are later trips of a vehicle, trains at unlisted
+  origins or duplicates under a second line. The tracker keeps known trains through gaps.
 
 ## Open questions
 

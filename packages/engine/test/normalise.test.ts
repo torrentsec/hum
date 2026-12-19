@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrival, makeNetwork } from './helpers.ts';
+import { arrival, loadFixture, makeNetwork, realNetworkFile, ticks } from './helpers.ts';
 import { loadNetwork } from '../src/network.ts';
 import { clockOffset, emptyDropped, normalise } from '../src/normalise.ts';
 
@@ -79,5 +79,31 @@ describe('normalise', () => {
     // 150 s old by TfL's clock, but TfL runs 60 s slow: 90 s old, kept.
     const old = arrival({ timestamp: '2026-12-19T11:58:00Z' });
     expect(normalise([old], 60_000, NOW, net, emptyDropped())).toHaveLength(1);
+  });
+});
+
+describe('normalise on a recorded whole-London tick', () => {
+  const real = loadNetwork(realNetworkFile());
+  const [tick] = ticks(loadFixture('tfl-arrivals/london-all-modes--20261219T1542Z.json.gz'));
+
+  it('places nearly every prediction on the network', () => {
+    if (!tick) throw new Error('fixture has no tick');
+    const responses = tick.frames.map((f) => ({
+      receivedAt: Date.parse(f.receivedAt),
+      date: Date.parse(f.date),
+      body: f.data,
+    }));
+    const offset = clockOffset(responses);
+    expect(Math.abs(offset)).toBeLessThan(5000);
+    const dropped = emptyDropped();
+    const ps = responses.flatMap((r) => normalise(r.body, offset, tick.t, real, dropped));
+    const total = tick.frames.reduce((n, f) => n + f.data.length, 0);
+    // A third of the feed is more than 30 min ahead (dropped by design). Of the rest,
+    // the misses are the Elizabeth line's second stop ids at Whitechapel, Farringdon
+    // and Abbey Wood (each prediction is listed under both ids) and trains reported
+    // at stations off their line (H&C on Circle tracks during works).
+    expect(ps.length / (total - dropped.far)).toBeGreaterThan(0.95);
+    expect(dropped.garbage).toBe(0);
+    expect(dropped.stale).toBe(0);
   });
 });

@@ -2,6 +2,7 @@
 // The engine itself does no I/O; only tests read files.
 
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import type { Mode, NetPattern, NetSegment, NetStation, NetworkFile } from '@hum/geo';
 
 export interface TestPattern {
@@ -103,8 +104,13 @@ export function realNetworkFile(): NetworkFile {
 }
 
 export interface FixtureFrame {
+  /** The tick this response belongs to (one frame per mode per tick). */
   t: string;
+  mode: string;
+  status: number;
+  /** When the body finished arriving, on the capturing machine's clock. */
   receivedAt: string;
+  /** HTTP `Date` header. */
   date: string;
   age: number;
   data: unknown[];
@@ -115,11 +121,18 @@ export interface Fixture {
   frames: FixtureFrame[];
 }
 
-/** A fixture under test/fixtures/, e.g. `tfl-arrivals/x--20261219T1543Z.json`. */
+/** A fixture under test/fixtures/, plain or gzipped, e.g. `tfl-arrivals/x--20261219T1542Z.json.gz`. */
 export function loadFixture(path: string): Fixture {
-  return JSON.parse(
-    readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8'),
-  ) as Fixture;
+  const raw = readFileSync(new URL(`./fixtures/${path}`, import.meta.url));
+  const text = path.endsWith('.gz') ? gunzipSync(raw).toString('utf8') : raw.toString('utf8');
+  return JSON.parse(text) as Fixture;
+}
+
+/** The fixture's ticks in order, each with its frames (one per mode). */
+export function ticks(fixture: Fixture): { t: number; frames: FixtureFrame[] }[] {
+  const byT = new Map<string, FixtureFrame[]>();
+  for (const f of fixture.frames) byT.set(f.t, [...(byT.get(f.t) ?? []), f]);
+  return [...byT].map(([t, frames]) => ({ t: Date.parse(t), frames }));
 }
 
 /** A tfl arrivals record with the fields the engine reads. */

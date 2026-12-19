@@ -18,8 +18,9 @@ review. Check, in order:
    in UI, metadata or assets; anything implying the app is official; missing or
    wrong attributions (docs/SPEC.md §9); AI attribution in commits or PR text.
 3. Correctness: logic bugs, wrong units (s vs ms), off-by-one on segment indices,
-   time zones (Europe/London vs UTC), unhandled fetch failures, a DO alarm that is
-   not rescheduled after an error.
+   time zones (Europe/London vs UTC), unhandled fetch failures, an ingest loop that
+   stops after an error (a rejected tick, a timer not re-armed), a DO handler that
+   does more than store and fan out (no alarms, no upstream calls; SPEC §4).
 4. Engine edge cases (docs/SPEC.md §5): duplicate vehicles, branch junctions, loops,
    terminus dwell, vanishing trains, clock skew, empty night feed, trains moving
    backwards, NaN or Infinity fractions.

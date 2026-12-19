@@ -11,14 +11,14 @@ guard hook and settings deny list block it.
 
 ## What needs Daniel (ask once, then note it in PROGRESS.md)
 
-| Need                              | Who                                                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Cloudflare account + Workers plan | Daniel (Workers Paid, $5/mo, if approved: see docs/SPEC.md §10)                                                                                        |
-| Wrangler login on his machine     | Daniel: `npx wrangler login`                                                                                                                           |
-| Secrets for a Preview             | Daniel: `npx wrangler preview base-config secret put TFL_APP_KEY` (all new Previews) or `npx wrangler preview secret put TFL_APP_KEY --name <preview>` |
-| Production secrets                | Daniel: `npx wrangler secret put TFL_APP_KEY` / `INGEST_TOKEN`                                                                                         |
-| Production deploy, custom domain  | Daniel                                                                                                                                                 |
-| Local secrets for `wrangler dev`  | Daniel copies `workers/live/.dev.vars.example` to `.dev.vars` and fills it in                                                                          |
+| Need                             | Who                                                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare account               | Daniel. **Free plan only** (docs/SPEC.md §10, Q1): never enable a paid plan or paid add-on                                                               |
+| Wrangler login on his machine    | Daniel: `npx wrangler login`                                                                                                                             |
+| Secrets for a Preview            | Daniel: `npx wrangler preview base-config secret put INGEST_TOKEN` (all new Previews) or `npx wrangler preview secret put INGEST_TOKEN --name <preview>` |
+| Production secrets               | Daniel: `npx wrangler secret put INGEST_TOKEN` (the Worker calls no upstream API, so it holds no TfL or NR key)                                          |
+| Production deploy, custom domain | Daniel                                                                                                                                                   |
+| Local secrets for `wrangler dev` | Daniel copies `workers/live/.dev.vars.example` to `.dev.vars` and fills it in                                                                            |
 
 Never ask Daniel to paste a secret into chat.
 
@@ -35,8 +35,10 @@ Workers with Durable Objects. Use **Worker Previews** (Wrangler ≥ 4.135):
    The URL is printed (`<name>-hum-live.<subdomain>.workers.dev`).
 4. Smoke test: `curl -sS <url>/health`, `curl -sS <url>/snapshot | wc -c`,
    and a WebSocket connect from the web client.
-5. Cron Triggers don't run in Previews; DO alarms do. Kick the first alarm by
-   hitting `/health` (the DO schedules its alarm on first access).
+5. A Preview has no data until something pushes to it. Once the push exists
+   (Phase 2.3; neither the command nor the replay feeder is built yet), run
+   `pnpm --filter @hum/ingest dev` locally with `INGEST_URL` set to the Preview's
+   `/ingest` and the Preview's token, or point the replay feeder at it.
 6. Clean up old Previews: `wrangler preview delete --name <old>`.
 
 ## Web app (apps/web)

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Pure, I/O-free position engine shared by workers/live and services/nr-ingest.",
+  "description": "Pure, I/O-free position engine, run by services/ingest; small helpers shared with the client.",
   "exports": {
     ".": "./src/index.ts"
   },

@@ -14,7 +14,7 @@ deliberately). Check the DOI or arXiv id before quoting any detail.
 monotonic forward progress, scheduled or fallback `runS`.
 
 **Replay harness** (Phase 2b, `pnpm replay --from --to --algo <name>`): streams the
-R2 logs (or a local mirror) through an algorithm exactly as the DO would, with
+R2 logs (or the OptiPlex's local copy) through an algorithm exactly as ingest would, with
 `now` taken from the log. Offline only. Output: a markdown + JSON report under
 `reports/replay/` (gitignored), run through the `test-runner` agent.
 
@@ -40,8 +40,8 @@ p90`.
 - **Adaptation**: from the logs, a segment traversal is the time between the
   arrival at P and the arrival at N for the same trip (arrivals as defined above,
   including interpolated skipped stations); dwell = "At X" span. Nightly job in
-  `services/analytics` on the OptiPlex writes `segment-stats.json` to R2; the DO
-  loads it at start and daily. Cells with `count < 20` fall back to the slot's day
+  `services/analytics` on the OptiPlex writes `segment-stats.json` next to the logs;
+  ingest loads it at start and daily. Cells with `count < 20` fall back to the slot's day
   type, then to the scheduled `runS`.
 - **Evaluate**: replay with learned `runS` vs scheduled `runS`: jump size and
   backward moves must drop, arrival MAE must not rise.
@@ -146,5 +146,42 @@ planned. Revisit only if 3.2 and 3.5 plateau and a year of logs exists.
 | 3.6 crowding    | 4     | Phase 4 + 2 weeks                          | rank correlation with Darwin                 |
 | 3.7 GNN         | –     | out of scope                               | –                                            |
 
-Dates assume logging is live by about 23 December 2026; each slips day for day
-if logging starts later.
+Dates assume the interim logger runs from 21 December 2026 (Q8, SPEC §14.1), which
+gives three normal weekdays (21–23 Dec) before the holiday period; each date slips
+day for day if logging starts later.
+
+## R. Routing references (Phase 6, docs/ROUTING.md)
+
+Cited from memory like the rest of this file. Check the DOI or arXiv id before
+quoting detail.
+
+- **RAPTOR / McRAPTOR**: D. Delling, T. Pajor, R. F. Werneck, "Round-Based Public
+  Transit Routing", ALENEX 2012; journal version in _Transportation Science_ 49(3), 2015. Used in 6b (ROUTING §3.1).
+- **Restricted / fuzzy Pareto sets**: D. Delling, J. Dibbelt, T. Pajor, D. Wagner,
+  R. F. Werneck, "Computing Multimodal Journeys in Practice", SEA 2013. The source
+  of the slack bound and ε-dominance (ROUTING §3.1).
+- **Connection Scan Algorithm**: J. Dibbelt, T. Pajor, B. Strasser, D. Wagner,
+  "Connection Scan Algorithm", arXiv:1703.05997 (2017); first published as
+  "Intriguingly Simple and Fast Transit Routing", SEA 2013.
+- **Plan B / minimum expected arrival time (MEAT)**: J. Dibbelt, B. Strasser,
+  D. Wagner, "Delay-Robust Journeys in Timetable Networks with Minimum Expected
+  Arrival Time", ATMOS 2014. Used in 6c (ROUTING §3.2).
+- **ULTRA**: M. Baum, V. Buchhold, J. Sauer, D. Wagner, T. Zündorf, "UnLimited
+  TRAnsfers for Multi-Modal Route Planning: An Efficient Solution", ESA 2019,
+  arXiv:1906.04832. Code: kit-algo/ULTRA, MIT (repository page checked
+  2026-12-19). Evaluated in 6d (ROUTING §2.2).
+- **Trip-Based routing** (performance fallback): S. Witt, "Trip-Based Public
+  Transit Routing", ESA 2015, arXiv:1504.07149.
+- **Survey**: H. Bast, D. Delling, A. Goldberg, M. Müller-Hannemann, T. Pajor,
+  P. Sanders, D. Wagner, R. F. Werneck, "Route Planning in Transportation
+  Networks", arXiv:1504.05140.
+- **Waiting time under irregular headways**: a passenger arriving at random waits
+  E[H²] / 2E[H] (renewal theory, the inspection paradox). Classic transit
+  treatment: E. E. Osuna and G. F. Newell, "Control strategies for an idealized
+  public transportation system", _Transportation Science_ 6(1), 1972.
+- **Calibration**: G. W. Brier, "Verification of forecasts expressed in terms of
+  probability", _Monthly Weather Review_ 78(1), 1950 (Brier score; reliability
+  diagrams). Journey arrival ranges reuse the split conformal method of 3.3.
+
+Routing has its own ship rule (ROUTING §4.3): reliability % shown only when
+calibrated within ± 5 points in every bucket with ≥ 200 samples.

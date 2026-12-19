@@ -10,7 +10,7 @@ first in every session: it has the current phase, next step and open questions.*
 pnpm install                          # Node >= 22.19, pnpm 10 (packageManager field)
 pnpm check                            # typecheck + lint + format:check + test (before every PR)
 pnpm typecheck | pnpm lint | pnpm test | pnpm format
-pnpm --filter @hum/<pkg> test         # pkgs: engine geo web live nr-ingest
+pnpm --filter @hum/<pkg> test         # pkgs: engine geo web live ingest
 pnpm --filter @hum/live dev           # wrangler dev; needs workers/live/.dev.vars (Daniel creates it)
 pnpm --filter @hum/live deploy:dry    # bundle check, no deploy
 ```
@@ -19,8 +19,8 @@ pnpm --filter @hum/live deploy:dry    # bundle check, no deploy
 
 ```
 apps/web            Vite + MapLibre + deck.gl client
-workers/live        Worker + Durable Object "london": TfL poll, snapshot, WS, /ingest/nr, /crowding
-services/nr-ingest  Node 22 Docker service on Daniel's home server (Network Rail STOMP)
+workers/live        Worker + Durable Object "london": snapshot store, WS fan-out, /ingest, /crowding
+services/ingest     Node 22 Docker service on Daniel's home server: TfL poll, NR feeds, engines, log
 packages/engine     pure position logic: no I/O, `now` passed in, test-first with recorded fixtures
 packages/geo        build-time scripts -> apps/web/public/geo/ (committed; never open raw output)
 tools/              tests for repo tooling (the Claude hooks)
@@ -44,14 +44,16 @@ tools/              tests for repo tooling (the Claude hooks)
 ## Hard constraints (non-negotiable)
 
 - **Branding**: no TfL, Underground or National Rail names, roundels or logos in UI, metadata or
-  assets. Never imply the app is official. Attributions exactly as docs/SPEC.md §9.
+  assets. Never imply the app is official. Attributions exactly as docs/SPEC.md §9. Line and
+  station names as plain text and the official line colours are allowed (SPEC §15, Q2, Q3).
 - **Secrets**: `TFL_APP_KEY`, NR credentials and `INGEST_TOKEN` live only in `.dev.vars`, Wrangler
-  secrets and `services/nr-ingest/.env`. Never read, print, log or commit them. Ask Daniel to set them.
+  secrets and `services/ingest/.env`. Never read, print, log or commit them. Ask Daniel to set them.
 - **Git**: commits by torrentsec. NO AI attribution anywhere: no Co-Authored-By trailers, no
   "Generated with" lines in commits or PR bodies (`attribution` is off in .claude/settings.json).
 - No force pushes. No production deploys: previews only (deploy skill). Daniel deploys production.
-- **Cost**: upstream calls per interval are constant whatever the user count; clients never call
-  TfL or Network Rail. Ask before creating any paid resource.
+- **Cost**: Cloudflare **free tier only**, plus the home server (Daniel's decision). Upstream calls
+  per interval are constant whatever the user count; clients never call TfL or Network Rail.
+  Never create a paid resource.
 
 ## How to work
 

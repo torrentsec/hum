@@ -14,7 +14,8 @@ before relying on it. **Update this file whenever the API disagrees with it.**
 ## Auth and limits
 
 - ❓ Key passed as query param `app_key=<key>`; register at api-portal.tfl.gov.uk.
-  In code, read it from the Worker env (`env.TFL_APP_KEY`); never log full URLs.
+  In code, read it from services/ingest's environment (`TFL_APP_KEY`, from its env
+  file on the home server); never log full URLs. The Worker never calls TfL.
 - ❓ Registered key: 500 requests/min. Anonymous: much lower; fine for probes only.
 - ✅ 2026-12-19 Arrivals carry `cache-control: public, must-revalidate, max-age=30,
 s-maxage=60` and `age`/`x-cache: HIT` from a CDN. Prediction `timestamp`s were
@@ -38,8 +39,8 @@ work on `/Line/Mode/...`).
 
 - ✅ `GET /Mode/{mode}/Arrivals?count=-1`: every prediction for every stop of one
   mode. `count` = predictions per stop, `-1` = all. **One mode per call**: a comma
-  list (`/Mode/tube,dlr/Arrivals`) returns 404. The alarm makes 4 parallel calls
-  (tube, dlr, overground, elizabeth-line). Constant per interval.
+  list (`/Mode/tube,dlr/Arrivals`) returns 404. Ingest makes 5 parallel calls per
+  tick (tube, dlr, overground, elizabeth-line, tram; SPEC §5.6). Constant per interval.
 - ✅ `GET /Line/{ids}/Arrivals` with all line ids comma-separated works as a single
   call, but is 6.3 MB and took 4.7 s (vs ≤ 0.65 s per mode call). Fallback only.
 - ✅ Trams: **no predictions** from `/Mode/tram/Arrivals`, `/Line/tram/Arrivals` or
@@ -60,8 +61,9 @@ work on `/Line/Mode/...`).
     for Overground and Elizabeth line. DLR needs the trip-chaining fallback
     (docs/SPEC.md §5.5).
   - ✅ `timestamp` is prediction age, not clock skew (38–58 s old at fetch). Use
-    `expectedArrival` as an absolute time and the HTTP `Date` + `Age` headers for
-    skew (❓ whether the CDN rewrites `Date` on a hit: check in Phase 2).
+    `expectedArrival` as an absolute time and the HTTP `Date` header for skew:
+    offset = receive time − `Date`. ✅ The CDN sets `Date` to the serve time on a hit,
+    so `Age` is not part of it (2026-12-19, SPEC §5.2).
   - ✅ ETAs jitter: for the same (vehicle, stop) one refresh apart, `expectedArrival`
     moved p10 −25 s / median 0 / p90 +37 s (2,447 pairs). Smooth before use.
   - ❓ `vehicleId` is a set or trip number: unique within a line, not across lines.
@@ -162,6 +164,14 @@ pmPeakTimeBand, isFound, isAlwaysQuiet, timeBands[96] }`, each band
 
 Add dated, verified findings here (newest first). Anonymous requests were enough for
 all of these probes.
+
+- 2026-12-19 07:02 UTC (Sat), first live tick of the interim logger: on CDN hits
+  the `Date` header is the **serve** time: `receivedAt − Date` ≈ 0.1 s on all five
+  arrivals feeds while `Age` was 42 / 22 / 4 / 0 / 35 s (tube, dlr, overground,
+  elizabeth-line, tram). So the clock offset is `receivedAt − Date`, without `Age`
+  (docs/SPEC.md §5.2). 7,958 predictions, 63 KB gzipped per tick in the log format;
+  tram still empty at 07:02 London time. Node's built-in fetch needs
+  `NODE_USE_ENV_PROXY=1` behind the cloud sandbox's proxy (not on the OptiPlex).
 
 - 2026-12-19 06:20 UTC: line status, crowding Live/Sat, lifts v2, StopPoint, SignalR
   negotiate, NUMBAT, platform temperatures (sections above). Two tube frames one

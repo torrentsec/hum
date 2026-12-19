@@ -25,9 +25,11 @@ small, trimmed, deterministic, and never contain keys.
   done
   ```
   Keep the `Date` and `Age` headers and the receive time for each frame (§4).
-  Measured on these sequences: whether the CDN rewrites `Date` on a hit (SPEC §5.2).
+  ✅ The CDN sets `Date` to the serve time on a hit, so the clock offset is the
+  receive time − `Date` (SPEC §5.2).
 - Network Rail: Claude has no NR credentials. Ask Daniel to run
-  `docker compose run --rm nr-ingest record --minutes 10` on the home server
+  `docker compose run --rm ingest record --minutes 10` on the home server (the
+  `record` command is Phase 3 work and not built yet)
   (Phase 3) and copy the JSONL out. The recorder already drops header fields.
 
 Never open a raw file in the main context. Use `jq`, `wc -c`, `head -c 300`.

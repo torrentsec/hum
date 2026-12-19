@@ -1,6 +1,6 @@
 ---
 name: nr-feeds
-description: Network Rail open data cheat sheet for Hum (STOMP topics, TRUST/TD message types, CORPUS/SMART/BPLAN/CIF joins, London filtering, TD areas). Load only when working on services/nr-ingest, packages/geo NR scripts or NR engine code.
+description: Network Rail open data cheat sheet for Hum (STOMP topics, TRUST/TD message types, CORPUS/SMART/BPLAN/CIF joins, London filtering, TD areas). Load only when working on services/ingest, packages/geo NR scripts or NR engine code.
 ---
 
 # Network Rail feeds cheat sheet
@@ -17,9 +17,9 @@ Best community reference: the Open Rail Data Wiki (wiki.openraildata.com).
 - ❓ Rail Data Marketplace (raildata.org.uk) is the successor platform; some feeds
   are Kafka there. Check which one is live for TRUST when Phase 3 starts and pick
   one. Record the choice in PROGRESS.md.
-- Credentials live only in `services/nr-ingest/.env` on the home server
+- Credentials live only in `services/ingest/.env` on the home server
   (`NR_USERNAME`, `NR_PASSWORD`, `INGEST_URL`, `INGEST_TOKEN`). Template:
-  `services/nr-ingest/env.example`.
+  `services/ingest/env.example`.
 
 ## STOMP essentials
 
@@ -97,16 +97,18 @@ keep the last value; on `OFF ROUTE` hold the train and mark it stale.
 
 ## Logging (docs/SPEC.md §14)
 
-nr-ingest adds compacted TRUST rows to its normal `/ingest/nr` batch:
-`[t, trainId, stanox, eventType, actualTs, plannedTs, variation, toc]`. The DO
-writes them to `obs/nr/YYYY/MM/DD/HHmm.ndjson.gz`. No R2 credential on the
-OptiPlex.
+services/ingest writes NR rows itself, like every other stream:
+`[t, src, trainId, loc, eventType, actualTs, plannedTs, variation, toc]`, with
+`src` `T` (TRUST) or `D` (Darwin), to `obs/nr/YYYY/MM/DD/HHmm.ndjson.gz`, then
+uploads them to R2 with the bucket-scoped token (Q11). The NR engine fuses TRUST
+and Darwin (docs/SPEC.md §7.5, Q4).
 
 ## Darwin Push Port (Phase 4, scope addition B4)
 
 - ❓ Via Rail Data Marketplace, over Kafka. Needs Daniel's RDM Darwin registration;
-  ask when B4 starts. Licence: NRE's Darwin terms (OGL-based ❓); the attribution
-  may name the operator (docs/SPEC.md §15 Q9).
+  ask when Phase 3 starts (Q4: both NROD and the Rail Data Marketplace). Licence:
+  the Darwin terms on the Rail Data Marketplace (OGL-based ❓); a text-only
+  attribution naming the source is approved (docs/SPEC.md §9, Q9).
 - ❓ `formationLoading` gives per-coach loading (%) for some services only. First
   measure London coverage per operator over two weekdays; take operator codes from
   the data, never assume them.

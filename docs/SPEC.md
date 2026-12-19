@@ -79,13 +79,13 @@ out.
           ▼
 ┌────────────────────────────────────┐
 │ workers/live (Cloudflare, free)    │
-│  Worker: routes + static web app   │
+│  Worker: live routes only          │
 │  DO "london": store + fan-out only │
 └─────────┬──────────────────────────┘
           │ WebSocket (deltas) / GET /snapshot (fallback)
           ▼
-  apps/web (MapLibre + deck.gl): loads /geo/network.v1.json once,
-  dead-reckons between snapshots
+  apps/web on Cloudflare Pages (MapLibre + deck.gl): loads
+  /geo/network.v1.json once, dead-reckons between snapshots
 ```
 
 | Package                         | Runtime                      | Role                                                                                                         |
@@ -93,7 +93,7 @@ out.
 | `packages/engine`               | pure TS, no I/O              | positions, tracking, heat, wire format. Used by ingest; small helpers shared with the client                 |
 | `packages/geo`                  | Node, build time only        | produces `apps/web/public/geo/*` from TfL, NaPTAN, CORPUS, BPLAN, OSM                                        |
 | `services/ingest`               | Node 22 in Docker (OptiPlex) | TfL polling, NR feeds (TRUST + Darwin, §7.5), both engines, overlay polling, history log, push to the Worker |
-| `workers/live`                  | Workers + one DO (free tier) | snapshot store, WebSocket fan-out, crowding cache, static assets                                             |
+| `workers/live`                  | Workers + one DO (free tier) | snapshot store, WebSocket fan-out, crowding cache (the web app is on Pages, §15 C2)                          |
 | `apps/web`                      | browser                      | rendering, smoothing, UI                                                                                     |
 | `services/analytics` (Phase 2b) | Node in Docker (OptiPlex)    | nightly jobs: learned run times, roll-ups, deletions; the Phase 6 timetable build                            |
 
@@ -114,7 +114,12 @@ live train (§4.3). The interim logger (Q8) is the first piece of `services/inge
 | `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below |
 | `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call        |
 | `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)  |
-| everything else         | assets  | the web app (same Worker, §15 C2)                                                                             |
+| everything else         | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time       |
+
+Browser origins are limited by the `ORIGINS` var (exact origins or `https://*.<host>`
+for one leading label): the WebSocket upgrade from any other origin gets 403, and
+`/snapshot` and `/health` send CORS headers only to allowed origins. Requests with no
+`Origin` (ingest, curl) are not browser requests and pass.
 
 ### 4.2 The ingest loop and the Durable Object
 
@@ -164,23 +169,33 @@ restore when the hash differs (after a geo rebuild). `headway.seg` is the stable
 key `lineId:fromNaptan>toNaptan`, so learned headways survive rebuilds.
 
 **Push envelope** (JSON, ≈ 30–60 KB raw):
-`{"v":1,"seq":n,"sent":<ms>,"net":"<hash>","snap":"<Snapshot JSON text>","delta":"<Delta JSON text>","overlays":{…}|null,"health":{…}}`.
+`{"v":1,"seq":n,"sent":<ms>,"net":"<hash>","boot":<ms>,"snap":"<Snapshot JSON text>","delta":"<Delta JSON text>","overlays":{…}|null,"health":{…}}`.
 `snap` and `delta` travel as pre-serialised strings, so the DO forwards them
-without re-encoding.
+without re-encoding. `seq` is the tick's slot number (`floor(tick / 30 s)`), so a
+skipped tick leaves a gap that clients see and resync on. `boot` is when the ingest
+process started: its delta encoder starts empty, so a new `boot` makes the DO send
+every socket a fresh hello instead of that first delta.
 
 **The Durable Object** (one instance, `getByName('london')`, SQLite-backed,
 WebSocket Hibernation API). It has no alarm, makes no upstream calls and runs no
 engine. On each push it:
 
-1. checks the token, `net` and `seq`;
-2. stores `snap`, `seq`, overlays and health in SQLite (one row write per push);
-3. sends the delta text to every socket (`ctx.getWebSockets()`).
+1. checks the token (both sides SHA-256 hashed, then compared in constant time; an
+   unset or short secret never matches), the size, `net`, `boot` and `seq`. Same
+   `boot` and `net`: `seq` must grow, else 409. An older `boot` (a process still
+   running after a restart) gets 409. A new `boot` or `net`: accepted as a fresh start;
+2. stores `snap`, `seq`, `boot`, overlays and health in SQLite (two row writes per push);
+3. sends the delta text to every socket (`ctx.getWebSockets()`), or a fresh hello
+   on a fresh start.
 
-The handler must stay well inside the free plan's 10 ms CPU per invocation (§10);
-`/health` reports its measured CPU.
+The handler must stay well inside the free plan's 10 ms CPU per invocation (§10).
+A Worker's clock does not advance while it computes, so the handler cannot time
+itself: read CPU time from the dashboard's Workers metrics. `/health` reports the
+last push and its age, `seq`, `net`, the socket count and ingest's own health
+(trains per mode, dropped predictions, engine time).
 
 ```sql
-snapshot(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER, ts INTEGER, net TEXT, body TEXT)
+snapshot(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER, ts INTEGER, net TEXT, boot INTEGER, body TEXT)
 crowding(station TEXT PRIMARY KEY, live TEXT, typical TEXT, updated INTEGER)  -- §13.2
 meta(key TEXT PRIMARY KEY, value TEXT)  -- last push, ingest health
 ```
@@ -781,7 +796,7 @@ milliseconds.
 
 | Free-plan limit (verified 2026-12-19)              | Hum's use                                                                       | Headroom / plan if exceeded                                                                                                       |
 | -------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Worker requests: 100k/day                          | pushes 2,880/day + WS connects + `/snapshot` fallback polls + `/crowding` taps  | ≈ 30k visits/day. Static assets do not count                                                                                      |
+| Worker requests: 100k/day                          | pushes 2,880/day + WS connects + `/snapshot` fallback polls + `/crowding` taps  | ≈ 30k visits/day. The web app is on Pages: its static requests are free and unlimited                                             |
 | DO requests: 100k/day                              | pushes 2,880/day + WS connects + incoming WS messages (billed 20:1)             | same order as above                                                                                                               |
 | DO duration: 13,000 GB-s/day                       | hibernated between pushes: ≈ 2,880 × ≤ 50 ms × 0.125 GB ≈ 18 GB-s/day           | ample                                                                                                                             |
 | CPU: 10 ms per invocation                          | push handler: parse a ≈ 50 KB envelope, one SQLite write, one `send` per socket | the per-socket send is the risk; measured in Phase 2. Above ≈ 6 ms, shard sockets across `london-0…n` DOs, each fed by the Worker |
@@ -802,10 +817,12 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
 - **Trains**: one deck.gl `ScatterplotLayer` (core) + one additive halo layer, fed
   binary `Float32Array` attributes rewritten each frame. No per-frame allocation.
 - **Motion model** per train: displayed progress chases the server trajectory
-  `f(t) = clamp(1 − (eta − (t − ts)/1000) / runS, f0, 1)` with `runS` from the
-  network (no division by `eta`, so `eta = 0` is safe), frozen when `eta ≤ 0`
-  (including `-1`), with a critically damped spring (τ ≈ 1.2 s) in path-distance
-  space. NR trains also stop at the server's cap (0.97). Never decreases: if the
+  `f(t) = f0 + (1 − f0) · min(1, (t − ts) / 1000 / eta)`, frozen when `eta ≤ 0`
+  (including `-1`): the same extrapolation the delta encoder checks against (§8),
+  so a train is resent exactly when this would draw it wrongly. The chase is a
+  first-order lag (τ = 1.2 s) in path-distance space, which never overshoots
+  (the spring was dropped: an overshoot would read as moving backwards). After a
+  frame gap over 2 s (a hidden tab) dots snap to their targets. NR trains also stop at the server's cap (0.97). Never decreases: if the
   target is behind the displayed point, the dot waits. Across segments it glides
   through every intermediate segment of the pattern in order; it cross-fades only
   when the new segment is not reachable going forward.
@@ -1069,7 +1086,7 @@ Daniel approved the plan, adding: **stick to the free tier for everything.**
 | Proposed change                                         | Decision                                                                                                                                                     |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | C1 Workers Paid ($5/month)                              | **Rejected: the $0 design** (Q1). TfL polling, the engines and logging run in services/ingest on the OptiPlex; the DO only stores and fans out (§3, §4, §10) |
-| C2 web app served by the same Worker                    | approved                                                                                                                                                     |
+| C2 web app served by the same Worker                    | approved; **changed 2026-12-19 at Daniel's request: the web app is on Cloudflare Pages** (project `hum`), the Worker serves only the live routes (§4.1)      |
 | C3, C13 wire format                                     | approved (§8)                                                                                                                                                |
 | C4 attribution wording                                  | approved (§9)                                                                                                                                                |
 | C5 one arrivals call per mode                           | approved                                                                                                                                                     |

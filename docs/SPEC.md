@@ -248,7 +248,9 @@ not the origin's (`receivedAt − Date` ≈ 0.1 s on all five feeds while `Age` 
 median `Age` (≈ 22 s on that tick). `Age` is logged per response as data
 freshness (§14.1), never used for the offset. Do **not** derive skew from `timestamp`: it measures prediction age (✅ 38–58
 s at fetch), not clock error. Drop predictions whose `timestamp` is > 120 s old,
-with `etaAbs − now > 30 min`, an unknown `lineId`, or a `naptanId` not on that line.
+with `etaAbs − now > 30 min` or `< −120 s` (✅ the Overground and Elizabeth line keep
+listing stations a train has left, down to −8 min), an unknown `lineId`, or a
+`naptanId` not on that line.
 
 ✅ ETAs are noisy: between two consecutive refreshes of the same (train, stop),
 `expectedArrival` moved by p10 −25 s, median 0 s, p90 +37 s (2,447 pairs,
@@ -257,17 +259,39 @@ with `etaAbs − now > 30 min`, an unknown `lineId`, or a `naptanId` not on that
 **2. Group, then split into trips.** Group by `lineId + ':' + vehicleId` (missing or
 `000` vehicle ids: §5.5). ✅ A group can hold more than one physical train: 167
 duplicate `(lineId, vehicleId, naptanId)` groups in one tube response (shared set
-numbers, or one train listed on two platforms). So, within a group:
+numbers, or one train listed on two platforms). ✅ On the Overground and Elizabeth
+line the "vehicle id" names a **journey**, not a train (`journeyIds()`). So, within a
+group:
 
-1. Drop exact duplicates (`naptanId` equal, `etaAbs` within ±20 s): one train on
-   two platforms.
-2. Split the rest into **trips**: same `destinationNaptanId` (when present) and ETAs
-   that increase along one candidate pattern consistently with `runS`
-   (`eta(k+1) − eta(k) ≈ Σ runS ± max(60 s, 30 %)`). A repeated `naptanId` starts a
-   new trip unless the pattern genuinely revisits it (loops, §5.2.3.4).
-3. Each trip is keyed `lineId:vehicleId:destination` within the poll; the tracker
-   matches trips across polls by that key first, then by nearest forward position
-   on the same line (destinations can change mid-trip).
+1. **Stop slots.** Listings of the same or a sibling station (same parent hub: ✅ the
+   Elizabeth line lists one train at Liverpool Street as both 910GLIVST and
+   910GLIVSTLL) with the same destination are one stop when their ETAs are within
+   20 s, or within 5 min when either is a _loose_ listing (no direction, at the
+   destination or at a line end: ✅ termini listed a second time minutes off, e.g.
+   Hammersmith on the H&C, Clapham Junction on the Mildmay). Keep the directional
+   ETA, else the later one.
+2. **Chain slots into trips** as a minimum-cost path cover. Slot a → b may link when
+   a pattern runs from a's station to b's within 4 hops (towards the destination,
+   when known); cost = `misfit(gap, t) + 1.01 · (hops − 1)`, where t is the
+   scheduled time (Σ `runS`) and `misfit` is asymmetric: ≤ 1 inside
+   `0.2·t − 60 ≤ gap ≤ 2·t + 120` (✅ gap − t on one-train groups: p5 −73 s, median
+   +18 s, p95 +103 s; far-ahead predictions are coarse, a flat 60 s per stop).
+   Extra slack: 30 min out of a pattern's first station (layover), 5 min into the
+   destination. Links are taken cheapest first without cycles; an isolated slot is
+   then inserted between two linked ones where it fits, and the pieces of one
+   vehicle are joined tail → head with unlimited slack (the same train, later). A
+   repeated station starts a new trip unless a pattern revisits it (loops). ✅ A
+   stop may be listed up to 30 s earlier than the stop before it (TfL's ETAs are
+   sometimes out of order: Northern 030, East Finchley +165 s, Highgate +154 s).
+   ✅ A destination that no pattern reaches from a station is ignored there
+   (Northern line trains reversing at Battersea Power Station already show Mill
+   Hill East).
+3. A trip without a vehicle id whose next stop is a stop of a trip with one (same
+   station, within 20 s) is the same train listed twice and is dropped (✅
+   Piccadilly 167 at Rayners Lane).
+4. Each trip is keyed `lineId:vehicleId:destination` (`#2`, `#3` for repeats) within
+   the poll; the tracker matches trips across polls by that key first, then by
+   nearest forward position on the same line (destinations can change mid-trip).
 
 In each trip, the soonest stop is the **next station N** and the ordered rest are
 the trip's **future stops**.
@@ -281,18 +305,26 @@ the trip's **future stops**.
 3. If they disagree (N is just after a junction, e.g. Camden Town southbound, Earl's
    Court, Turnham Green, Leytonstone, Harrow-on-the-Hill), disambiguate in order:
    a) **tracker memory**: last poll's N was one of the candidate P's;
-   b) **`currentLocation`** parsed by `parseLocation()` (§5.9) and matched against
+   b) **timing**: drop the branches where a train running P → N contradicts the
+   ETAs (`fits`). Before N is due, N may be at most `2·runS + 120 s` off. Once N is
+   due, a tube or DLR train is at N's platform; a journey (Overground, Elizabeth
+   line) is at N or has left it, so its next stop must be at most `2·t + 120 s`
+   off unless N is its destination. If no through branch fits and a pattern
+   starts at N, the train starts at N (✅ Elizabeth line journeys from Paddington
+   and Overground ones from Stratford, listed at their origin ≈ 50 s in the past
+   with the next stop 20 min off);
+   c) **`currentLocation`** parsed by `parseLocation()` (§5.9) and matched against
    candidate station names;
-   c) **`platformName`** / `direction`;
-   d) otherwise choose the most frequent pattern and set flag `uncertain` (the
+   d) **`platformName`** / `direction`;
+   e) otherwise choose the most frequent pattern and set flag `uncertain` (the
    client draws it slightly dimmer). Memory fixes it on the next poll.
 4. Loops and repeated stations (Circle via Edgware Road twice, Heathrow T4 loop,
    Kennington loop, Hainault loop): match on the **occurrence** of N consistent with
    the future stops and memory, never the first occurrence by default.
 
-**4. Position.** Smooth first: for the same (train, N) as last poll,
-`etaS = etaS_prev + 0.5 · (etaAbs − etaS_prev)`; otherwise `etaS = etaAbs`. Then
-`remaining = etaS − now` (s). With `runS` of the segment:
+**4. Position** (`locate`, `place`). With `remaining = arrive − now` (s), where
+`arrive` is when the train reaches the segment's end (N's ETA when approaching N,
+smoothed across polls in step 5), and `runS` of the segment:
 
 ```
 fraction = clamp(1 − remaining / runS, 0, 1)
@@ -304,34 +336,72 @@ held), so the client must not start moving it. `remaining ≤ 0` ("due") → fra
 1 and `eta = 0`: at the platform of N; the client treats `eta ≤ 0` as a hold.
 If `parseLocation()` says "At X" / "At Platform" for N, hold at fraction 1 (§5.9).
 
-**5. Track** (state across polls, keyed by trip):
+That formula is for a train **approaching N** on P → N. The other cases (`locate`):
 
-- **Forward progress on the segment graph.** Progress is compared by walking the
-  directed segment graph forward from the previous segment (not by pattern
-  position, which differs between patterns). A new poll may only move a train
-  forward. If the new position is behind the previous one, keep the previous
-  position with `eta = -1` (the train waits instead of reversing).
+- **At N or leaving it** (N due, or N starts the pattern): the train is placed on
+  N → next, timed by its departure `dep = eta(second stop) − t(N → second stop)`,
+  i.e. the formula above with `remaining = dep + runS(N → next) − now`: held at N
+  until `dep`, then moving. N's own ETA can't time it: ✅ journeys list their origin
+  at a placeholder ≈ −50 s however far off they leave, and keep listing stations
+  they have left.
+- **Only N listed and due**: a through train has arrived (fraction 1 of P → N); at a
+  pattern's first station a tube or DLR train waits at the platform (fraction 0 of
+  N → next, `eta = -1`) and a journey is pending.
+- **Pending** (listed, not drawn this poll): a departure from a first station more
+  than 90 s off, unless a tube or DLR train is already at the platform; and a trip
+  that fails the timing in step 3b. ✅ On the 15:42 whole-London tick that is 1 tube
+  trip in 10: a vehicle's later trips, trains waiting at an origin the tube feed
+  doesn't list (Aldgate, Upminster) and copies of Metropolitan trains listed under
+  the H&C. Placed: 400 tube, 35 DLR, 63 Overground, 44 Elizabeth line; 6 %
+  uncertain, none unresolved.
+
+**5. Track** (`Tracker`, state across polls):
+
+- **Matching.** Each placement continues at most one train of the last poll,
+  cheapest first. Candidates share the line and vehicle id; a placement without
+  one may continue any id-less train of the line (+1.5 if its destination
+  changed: ✅ DLR destinations change on the Woolwich and Beckton branches). Cost
+  by where the new segment lies from the train's: same 0, another branch into the
+  same station 0.5 (a corrected guess), k segments ahead k (k ≤ 3), behind 5,
+  reversed 10, else no match. Id-less trains are followed forward only (behind
+  one is the next train), except one segment back from where one was held at P:
+  a train held at P may really have been short of P. Ties go to the same trip
+  key. Resolve memory (step 3a) is passed by trip key, for trains with a vehicle
+  id only (`#n` keys of id-less trips shift as trains come and go), and gives the
+  last segment only when it was not a guess.
+- **Smoothing** on the same segment: `arrive`, when the train reaches the
+  segment's end (from `locate`), moves halfway to the new value
+  (`arrive += 0.5 · (new − arrive)`); the position is recomputed from it.
+- **Never backwards.** On the same segment the fraction never decreases; a
+  placement behind the train's segment keeps the old position with `eta = -1`
+  (the train waits instead of reversing).
 - **Same trip, new pattern.** A destination update, a re-resolved `uncertain`
-  branch or a short-turn keeps the train id. A new trip (new id) starts only when
-  the new segment is the reverse of the old one or not reachable going forward
-  within 3 segments.
-- **Skipped stations.** With 30 s polls a train can pass 2+ short segments between
-  polls. Record interpolated arrival times (by `runS` share) for each skipped
-  station, so gap heat (§5.8) and the history log see every arrival. The client
-  glides through the intermediate segments in order.
-- **Vanishing.** Not seen this poll → keep it, advanced by its last `eta`, flag
-  `stale`. Unseen for 3 polls → `gone`. The client fades it out.
-- **Terminus dwell.** A train whose last N was a terminus (or its destination) with
-  `eta ≤ 90 s` and which then disappears is held **at the platform** (fraction 1,
-  flag `dwell`, `eta = -1`) for up to 20 min. Release, in order: (a) the same
-  `vehicleId` reappears on a trip starting there; (b) otherwise first-in-first-out
-  per terminus platform among held trains, one release per departing trip whose
-  pattern **starts** at that terminus (through trains never release one). On
-  release the new trip gets a new id and the held one goes `gone` together, so the
-  client cross-fades instead of jumping. Covers multi-platform termini and partial
-  terminators (Kennington loop, short-turn stations).
-- **Re-keying.** If a vehicle id changes but a new key appears within 1 station of a
-  vanished one on the same pattern, treat it as the same train (no fade).
+  branch or a short-turn keeps the id. A **reversal** (the same vehicle on the
+  reverse segment, e.g. at a terminus) starts a new id and ends the old one in the
+  same poll, so the client cross-fades.
+- **Skipped stations.** Every station passed between polls gets an arrival: the
+  first at the time it was due, the last when the train left it for the new
+  segment, the ones between by `runS` share. Gap heat (§5.8) and the history log
+  use them.
+- **Vanishing.** Not placed this poll → kept, advanced towards N by its last
+  `arrive` (never back), flag `stale`; gone on the 3rd poll in a row. A train
+  whose vehicle is still listed, on a trip `locate` left pending, waits instead
+  (`eta = -1`, not stale).
+- **Terminus dwell.** A train whose listings stop at a terminus (a pattern's end
+  or its destination) when it is there or due within 90 s is held **at the
+  platform** (fraction 1, `eta = -1`, flag `dwell`) for up to 20 min, and its
+  arrival is recorded. Release, in order: (a) its vehicle id reappears, matched
+  like any placement (normally reversed: new id, old one gone); (b) otherwise a
+  new trip that **starts** at that station (`atStart`) ends the train held there
+  longest (FIFO), through trains never. Covers multi-platform termini and the
+  Overground and Elizabeth line, whose journey ids change at every terminus.
+- **Re-keying** _(planned, not built: no case in the fixtures yet)_. If a vehicle
+  id changes but a new key appears within 1 station of a vanished one on the same
+  pattern, treat it as the same train (no fade).
+
+✅ On the 8 recorded polls (tube + DLR, 15:43–15:47, ≈ 240 trains): no train moves
+backwards, at most 2.5 % of trains per poll get a new id and 2.1 % end (trains
+entering service, terminus turns), and ≈ 300 arrivals are recorded.
 
 ### 5.3 Bearing
 
@@ -349,11 +419,12 @@ server time.
 ### 5.5 Missing vehicle ids
 
 ✅ Needed: **every DLR prediction has a blank `vehicleId`** (275/275), and 22 of
-2,785 tube predictions do (2026-12-19 probe). Fallback: chain predictions with the
-same `(lineId, direction, destinationNaptanId)` into trips by ETA consistency
-(`eta(k+1) ≈ eta(k) + runS(k, k+1) ± 60 s`), then key the trip by
-`lineId:dest:firstEta`. Tracker memory then matches trips across polls by nearest
-predicted position on the same pattern. Part of Phase 2, with a DLR fixture.
+2,785 tube predictions do (2026-12-19 probe). Fallback: group predictions by
+`(lineId, destinationNaptanId)` and chain them into trips by ETA consistency, as for
+a vehicle (5.2 step 2, without the tail → head join), keyed `lineId::dest` with
+`#2`, `#3`… in ETA order. Tracker memory then matches trips across polls by nearest
+predicted position on the same pattern. ✅ The DLR also lists future departures from
+its origin termini (Tower Gateway, Stratford, Woolwich Arsenal).
 
 ### 5.6 Trams (Q6: timetable dots)
 
@@ -442,11 +513,19 @@ names off the train's line. For those the parser tries station names on any line
 and uses the place only if it lies on one of the train's own segments; otherwise
 it gives no override. Accept `Pla?t?f?orm` when stripping platforms.
 
-Use in the engine: when the parsed segment clearly differs from the resolved one
-(different segment, both ends known on this line), prefer the parsed segment; an
-"At" class holds the train at that station. The raw string is kept for the tooltip
-(wire: §8 `loc`). Debug metric on `/health`: share of trains whose parsed segment
-disagreed with the resolved one, per line, over the last hour.
+Use in the engine: **branch choice only** (§5.2 step 3c), never an override of the
+ETA-based position. ✅ The text is as old as the prediction (`timestamp` 30–60 s),
+while positions are projected to `now` from absolute ETAs. On the 15:42 whole-London
+tick the parsed place agreed with the placed tube train for 180 trains and
+disagreed for 34, mostly one segment behind (the train has moved on since). "At
+Platform" was on 166 trains: 67 held at that station, while for 99 the next stop's
+ETA already had the train under way. Overriding would make trains lag. The raw string
+is kept for the tooltip (wire: §8 `loc`). Debug metric on `/health` _(proposed)_:
+share of trains whose parsed segment disagrees with the placed one, per line, over
+the last hour.
+
+✅ Classes beyond the table above, in the same capture: `In between X and Y`
+(between), `Around X` and `North of X` (near), and a bare `X Platform N` (at X).
 
 ✅ Names that normalise alike on one line (reported by `build:tfl`): Circle
 "Paddington" and "Paddington (H&C Line)" (two stations), and Mildmay's two
@@ -664,7 +743,12 @@ full (it is tiny). `locs` adds ≈ 600 short strings to a hello (≈ 4 KB gzippe
 estimate); deltas carry only the changed ones.
 
 Budget arithmetic: 600 trains × ≈ 28 bytes of JSON ≈ 17 KB raw, ≈ 6 KB gzipped,
-comfortably under 40 KB. A binary encoding (Int32/Uint16 arrays) is a Phase 5
+comfortably under 40 KB. ✅ Measured (`packages/engine/src/wire.ts`): the 15:42
+whole-London snapshot, 540 trains, is 21 KB raw and 6.8 KB gzipped. Deltas on the
+8-poll sequence (≈ 240 trains) carried 108–200 trains each, 1.7–3.2 KB gzipped: ETA
+revisions move most trains by more than 2 % or 5 s every poll. A client extrapolates
+linearly to f = 1000 over `eta` seconds and holds when `eta ≤ 0`; the encoder decides
+"changed" against that same extrapolation. A binary encoding (Int32/Uint16 arrays) is a Phase 5
 option if profiling shows decode cost.
 
 ## 9. Licences and attributions

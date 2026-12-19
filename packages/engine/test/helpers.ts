@@ -4,6 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { Mode, NetPattern, NetSegment, NetStation, NetworkFile } from '@hum/geo';
+import type { Network } from '../src/network.ts';
+import type { Prediction } from '../src/normalise.ts';
 
 export interface TestPattern {
   stops: string[];
@@ -24,19 +26,27 @@ export const TEST_RUN_S = 120;
 /**
  * A network whose stations are the stop names (id = name), laid out 0.01° apart
  * east of 0°E 51.5°N in order of first use, with straight segments of TEST_RUN_S.
+ * `parents` gives stations a hub id (stops TfL lists under two ids).
  */
-export function makeNetwork(lines: TestLine[]): NetworkFile {
+export function makeNetwork(
+  lines: TestLine[],
+  parents: Readonly<Record<string, string>> = {},
+): NetworkFile {
   const names: string[] = [];
   for (const l of lines)
     for (const p of l.patterns) for (const s of p.stops) if (!names.includes(s)) names.push(s);
   const stationIdx = new Map(names.map((n, i) => [n, i]));
-  const stations: NetStation[] = names.map((name, i) => ({
-    id: name,
-    name,
-    lon: i * 0.01,
-    lat: 51.5,
-    lines: [],
-  }));
+  const stations: NetStation[] = names.map((name, i) => {
+    const parent = parents[name];
+    return {
+      id: name,
+      name,
+      lon: i * 0.01,
+      lat: 51.5,
+      lines: [],
+      ...(parent === undefined ? {} : { parent }),
+    };
+  });
   const segments: NetSegment[] = [];
   const geoms: number[][] = [];
   const patterns: NetPattern[] = [];
@@ -133,6 +143,46 @@ export function ticks(fixture: Fixture): { t: number; frames: FixtureFrame[] }[]
   const byT = new Map<string, FixtureFrame[]>();
   for (const f of fixture.frames) byT.set(f.t, [...(byT.get(f.t) ?? []), f]);
   return [...byT].map(([t, frames]) => ({ t: Date.parse(t), frames }));
+}
+
+/** Test clock: 2026-12-19 12:00:00Z. */
+export const T0 = Date.parse('2026-12-19T12:00:00Z');
+
+/**
+ * A normalised prediction on a synthetic network: `station` and `dest` by name,
+ * `inS` seconds after T0.
+ */
+export function pred(
+  net: Network,
+  line: string,
+  station: string,
+  inS: number,
+  over: Partial<Omit<Prediction, 'line' | 'station' | 'dest' | 'eta'>> & { dest?: string } = {},
+): Prediction {
+  const li = net.lineIdx.get(line);
+  if (li === undefined) throw new Error(`no line ${line}`);
+  const stops = net.stops[li];
+  const st = stops?.get(station);
+  if (st === undefined) throw new Error(`no station ${station} on ${line}`);
+  const { dest, ...rest } = over;
+  return {
+    line: li,
+    vehicle: '101',
+    station: st,
+    eta: T0 + inS * 1000,
+    dest: dest === undefined ? null : (stops?.get(dest) ?? null),
+    platform: null,
+    direction: null,
+    loc: null,
+    ...rest,
+  };
+}
+
+/** Station index by id on a network. */
+export function st(net: Network, id: string): number {
+  const i = net.stations.findIndex((s) => s.id === id);
+  if (i < 0) throw new Error(`no station ${id}`);
+  return i;
 }
 
 /** A tfl arrivals record with the fields the engine reads. */

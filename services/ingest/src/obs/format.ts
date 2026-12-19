@@ -47,12 +47,15 @@ export const SCHEMA = 1;
  * or numeric column, so a string at index 1 always marks a tagged row.
  */
 const LAYOUTS: Readonly<Record<string, Readonly<Record<string, readonly (string | null)[]>>>> = {
-  // p: [veh, line, dir, nap, eta, dest, plat, loc]; q: [mode, offsetMs, age, n]
+  // p: [veh, line, dir, nap, eta, dest, plat, loc]
+  // q: [mode, offsetMs, age, n, status]   one per arrivals response
+  // o: [offsetMs]                          the offset applied to the tick's ETAs
   tfl: {
     p: ['veh', 'line', null, 'nap', null, 'dest', 'plat', 'loc'],
-    q: ['mode', null, null, null],
+    q: ['mode', null, null, null, null],
+    o: [null],
   },
-  // p: [line, severity, reason]
+  // p: [line, severity, reason]; severity null = the line left the feed
   status: { p: ['line', null, 'reason'] },
 };
 

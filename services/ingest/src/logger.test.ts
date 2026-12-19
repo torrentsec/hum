@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -40,6 +40,16 @@ function fakeFetch(failing: ReadonlySet<string>): FetchFn {
   };
 }
 
+const collect = (lines: string[]) => ({
+  info: (line: string) => lines.push(line),
+  error: (line: string) => lines.push(`ERROR ${line}`),
+});
+
+const readTfl = (root: string) =>
+  decodeFile(
+    gunzipSync(readFileSync(join(root, 'obs/tfl/2026/12/21/0800.ndjson.gz'))).toString('utf8'),
+  );
+
 function run(failing: string[]) {
   const root = mkdtempSync(join(tmpdir(), 'hum-logger-'));
   const lines: string[] = [];
@@ -53,7 +63,7 @@ function run(failing: string[]) {
       fetchFn: fakeFetch(new Set(failing)),
       now: () => T,
     },
-    (line) => lines.push(line),
+    collect(lines),
   );
   return { root, writer, logger, lines };
 }
@@ -63,9 +73,8 @@ describe('TflLogger.tick', () => {
     const { root, writer, logger } = run([]);
     await logger.tick(T);
     writer.recover(T + 300_000);
-    const tfl = decodeFile(
-      gunzipSync(readFileSync(join(root, 'obs/tfl/2026/12/21/0800.ndjson.gz'))).toString('utf8'),
-    );
+    const tfl = readTfl(root);
+    expect(tfl.filter((r) => r.kind === 'o').map((r) => r.cells)).toEqual([[0]]);
     expect(tfl.filter((r) => r.kind === 'q').map((r) => r.cells[0])).toEqual([
       'tube',
       'dlr',
@@ -82,6 +91,7 @@ describe('TflLogger.tick', () => {
     expect(logger.health).toMatchObject({
       ticks: 1,
       lastWrite: T,
+      lastFetchOk: T,
       lastPredictions: 5,
       fetchFailures: 0,
     });
@@ -91,11 +101,11 @@ describe('TflLogger.tick', () => {
     const { root, writer, logger, lines } = run(['dlr']);
     await logger.tick(T);
     writer.recover(T + 300_000);
-    const tfl = decodeFile(
-      gunzipSync(readFileSync(join(root, 'obs/tfl/2026/12/21/0800.ndjson.gz'))).toString('utf8'),
-    );
+    const tfl = readTfl(root);
     const dlr = tfl.find((r) => r.kind === 'q' && r.cells[0] === 'dlr');
-    expect(dlr?.cells).toEqual(['dlr', null, null, -1]);
+    expect(dlr?.cells).toEqual(['dlr', null, null, -1, 0]);
+    const tube = tfl.find((r) => r.kind === 'q' && r.cells[0] === 'tube');
+    expect(tube?.cells).toEqual(['tube', 0, 10, 1, 200]);
     expect(tfl.filter((r) => r.kind === 'p')).toHaveLength(4);
     expect(logger.health.fetchFailures).toBe(1);
     expect(lines.join('\n')).toContain('arrivals dlr');
@@ -113,12 +123,44 @@ describe('TflLogger.tick', () => {
         timeoutMs: 1000,
         fetchFn: fakeFetch(new Set()),
       },
-      (line) => lines.push(line),
+      collect(lines),
     );
     await expect(broken.tick(T)).resolves.toBeUndefined();
     expect(broken.health.writeFailures).toBeGreaterThan(0);
     expect(broken.health.lastWrite).toBe(0);
-    expect(lines.join('\n')).toContain('write tfl failed');
+    expect(lines.join('\n')).toContain('ERROR write tfl failed');
+  });
+
+  it('stays unfetched (for /healthz) and raises an error every 15 min when every fetch fails', async () => {
+    const { logger, lines } = run(['tube', 'dlr', 'overground', 'elizabeth-line', 'tram']);
+    for (let i = 0; i <= 62; i++) await logger.tick(T + i * 30_000);
+    expect(logger.health.lastWrite).toBe(T + 62 * 30_000);
+    expect(logger.health.lastFetchOk).toBe(0);
+    expect(lines.filter((l) => l.startsWith('ERROR no usable arrivals'))).toHaveLength(2);
+  });
+
+  it('retries the status rows when their write failed', async () => {
+    const { root, writer, logger } = run([]);
+    // A file where the status spool folder belongs makes only that append fail.
+    mkdirSync(join(root, 'spool'), { recursive: true });
+    writeFileSync(join(root, 'spool', 'status'), '');
+    await logger.tick(T);
+    expect(logger.health.writeFailures).toBe(1);
+    rmSync(join(root, 'spool', 'status'));
+    for (let i = 1; i <= 4; i++) await logger.tick(T + i * 30_000);
+    writer.recover(T + 86_400_000);
+    const status = decodeFile(
+      gunzipSync(readFileSync(join(root, 'obs/status/2026/12/21.ndjson.gz'))).toString('utf8'),
+    );
+    expect(status.map((r) => [r.tMs, r.cells])).toEqual([[T + 120_000, ['victoria', 10, null]]]);
+  });
+
+  it('logs a step back or a long gap in the tick clock', async () => {
+    const { logger, lines } = run([]);
+    await logger.tick(T);
+    await logger.tick(T - 30_000);
+    await logger.tick(T + 600_000);
+    expect(lines.filter((l) => l.startsWith('clock:'))).toHaveLength(2);
   });
 });
 

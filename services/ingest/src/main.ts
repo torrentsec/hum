@@ -7,9 +7,10 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { ObsWriter } from './obs/writer.ts';
 import { TflLogger } from './logger.ts';
+import { redact } from './tfl/client.ts';
 import { nextTickAt } from './schedule.ts';
 
-/** /healthz turns unhealthy when nothing was written for this long. */
+/** /healthz turns unhealthy when nothing was written, or no fetch succeeded, for this long. */
 const STALE_MS = 180_000;
 
 function main(): void {
@@ -33,9 +34,14 @@ function main(): void {
   const writer = new ObsWriter(
     root,
     { tfl: { period: 'five-min' }, status: { period: 'day', publishEachAppend: true } },
-    (file) => {
-      if (file.final)
-        console.info(`wrote ${file.key} (${String(file.rows)} rows, ${String(file.bytes)} B)`);
+    {
+      onFile: (file) => {
+        if (file.final)
+          console.info(`wrote ${file.key} (${String(file.rows)} rows, ${String(file.bytes)} B)`);
+      },
+      onError: (message) => {
+        console.error(message);
+      },
     },
   );
   writer.recover(Date.now());
@@ -55,7 +61,15 @@ function main(): void {
     if (stopping) return;
     timer = setTimeout(
       () => {
-        void logger.tick(Date.now()).finally(schedule);
+        // Whole seconds: the log's `t` is seconds since the bucket start.
+        const tickMs = Math.floor(Date.now() / 1000) * 1000;
+        logger
+          .tick(tickMs)
+          .catch((error: unknown) => {
+            const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+            console.error(`tick failed: ${redact(text, key)}`);
+          })
+          .finally(schedule);
       },
       nextTickAt(Date.now()) - Date.now(),
     );
@@ -67,7 +81,9 @@ function main(): void {
       res.writeHead(404).end();
       return;
     }
-    const healthy = Date.now() - logger.health.lastWrite < STALE_MS;
+    const now = Date.now();
+    const { lastWrite, lastFetchOk } = logger.health;
+    const healthy = now - lastWrite < STALE_MS && now - lastFetchOk < STALE_MS;
     res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ healthy, ...logger.health }));
   });

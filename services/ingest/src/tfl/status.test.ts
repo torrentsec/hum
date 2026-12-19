@@ -34,11 +34,27 @@ describe('line status', () => {
   it('logs every line first, then only changes, then everything again on a new day', () => {
     const tracker = new StatusTracker();
     const parsed = (sev: number) => parseStatus(body(sev)) ?? [];
-    expect(tracker.diff(parsed(10), day1)).toHaveLength(3);
-    expect(tracker.diff(parsed(10), day1 + 120_000)).toEqual([]);
-    expect(tracker.diff(parsed(9), day1 + 240_000)).toEqual([
-      ['p', day1 + 240_000, 'central', 9, 'Minor delays'],
+    const diff = (sev: number, t: number) => {
+      const { rows, commit } = tracker.diff(parsed(sev), t);
+      commit();
+      return rows;
+    };
+    expect(diff(10, day1)).toHaveLength(3);
+    expect(diff(10, day1 + 120_000)).toEqual([]);
+    expect(diff(9, day1 + 240_000)).toEqual([['p', day1 + 240_000, 'central', 9, 'Minor delays']]);
+    expect(diff(9, day2)).toHaveLength(3);
+  });
+
+  it('repeats rows that were never committed, and logs a line that leaves the feed', () => {
+    const tracker = new StatusTracker();
+    const all = parseStatus(body(10)) ?? [];
+    expect(tracker.diff(all, day1).rows).toHaveLength(3); // write failed: no commit
+    const { rows, commit } = tracker.diff(all, day1 + 120_000);
+    expect(rows).toHaveLength(3);
+    commit();
+    const withoutDistrict = all.filter((s) => s.line !== 'district');
+    expect(tracker.diff(withoutDistrict, day1 + 240_000).rows).toEqual([
+      ['p', day1 + 240_000, 'district', null, null],
     ]);
-    expect(tracker.diff(parsed(9), day2)).toHaveLength(3);
   });
 });

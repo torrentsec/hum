@@ -68,6 +68,15 @@ describe('history file format', () => {
     ]);
   });
 
+  it('encodes a missing vehicle id as -1 and still decodes the row as a prediction', () => {
+    const dlr: SpoolRow = ['p', T0 + 2000, null, 'dlr', 2, 'stop', 90, 'dest', null, null];
+    const text = encodeFile(T0, [{ ctx, rows: [dlr] }]);
+    expect(text.split('\n')[1]).toBe('[2,-1,0,2,0,90,0,-1,-1]');
+    const [decoded] = decodeFile(text);
+    expect(decoded?.kind).toBe('p');
+    expect(decoded?.cells).toEqual([null, 'dlr', 2, 'stop', 90, 'dest', null, null]);
+  });
+
   it('rejects rows before a header and unknown schemas', () => {
     expect(() => decodeFile('[1,2,3]\n')).toThrow('row before header');
     expect(() => decodeFile('{"h":1,"schema":9}\n')).toThrow('unsupported schema 9');

@@ -38,26 +38,39 @@ export function parseStatus(body: unknown): LineStatus[] | null {
 
 /**
  * Emits `["p", tickMs, line, severity, reason]` rows for lines whose statuses
- * changed since the last call, and for every line on the first call of each UTC
- * day, so each daily file stands on its own.
+ * changed since the last commit, a `[line, null, null]` row for a line that left
+ * the feed, and every line on the first diff of each UTC day, so each daily file
+ * stands on its own. Call `commit()` only after the rows were written, so a
+ * failed write is retried on the next poll.
  */
 export class StatusTracker {
-  private readonly last = new Map<string, string>();
+  private last = new Map<string, string>();
   private day = -1;
 
-  diff(statuses: readonly LineStatus[], tickMs: number): SpoolRow[] {
+  diff(statuses: readonly LineStatus[], tickMs: number): { rows: SpoolRow[]; commit: () => void } {
     const day = Math.floor(tickMs / 86_400_000);
     const newDay = day !== this.day;
-    this.day = day;
     const byLine = new Map<string, LineStatus[]>();
     for (const s of statuses) byLine.set(s.line, [...(byLine.get(s.line) ?? []), s]);
+    const next = new Map<string, string>();
     const rows: SpoolRow[] = [];
     for (const [line, list] of byLine) {
       const json = JSON.stringify(list.map((s) => [s.severity, s.reason]));
+      next.set(line, json);
       if (!newDay && this.last.get(line) === json) continue;
-      this.last.set(line, json);
       for (const s of list) rows.push(['p', tickMs, line, s.severity, s.reason]);
     }
-    return rows;
+    if (!newDay) {
+      for (const line of this.last.keys()) {
+        if (!next.has(line)) rows.push(['p', tickMs, line, null, null]);
+      }
+    }
+    return {
+      rows,
+      commit: () => {
+        this.last = next;
+        this.day = day;
+      },
+    };
   }
 }

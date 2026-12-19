@@ -79,15 +79,33 @@ work on `/Line/Mode/...`).
 
 ## Line geometry and stop order
 
-- `GET /Line/{id}/Route/Sequence/{inbound|outbound|all}?serviceTypes=Regular&excludeCrowding=true`
+- ✅ `GET /Line/{id}/Route/Sequence/all?serviceTypes=Regular,Night&excludeCrowding=true`
+  (comma list = union of both; the Regular part equals a Regular-only call).
+  Cached `max-age=43200, s-maxage=86400`. 11–255 KB per line, 0.4–10 s.
+  Fetched by `pnpm --filter @hum/geo fetch:tfl` into `fixtures/raw/route-sequence/`.
   - `lineStrings`: array of **JSON-encoded strings**, each `[[[lon,lat],...]]`.
-    `JSON.parse` each one.
+    `JSON.parse` each one. ✅ **They join station points only**: every vertex is a
+    stop's coordinates (Northern: 0 m from the nearest vertex for all 52 stops),
+    so every segment drawn from them is a straight line between two stations, on
+    every line and mode. Not 1:1 with `stopPointSequences` and they don't chain.
+    Real track shapes need another source (SPEC §6.1).
   - `stopPointSequences[]`: `branchId`, `prevBranchIds`, `nextBranchIds`,
-    `direction`, `stopPoint[]` (`id` NaPTAN, `name`, `lat`, `lon`,
-    `topMostParentId`). Branch graph for Northern, District, Central, Met, Elizabeth.
-  - `orderedLineRoutes[]`: `name`, `naptanIds[]`, `serviceType`. Each is one
-    end-to-end service pattern. Use these to find the previous stop for a
+    `direction`, `serviceType`, `stopPoint[]` (`id` NaPTAN, `name`, `lat`, `lon`,
+    `topMostParentId`, also `stationId`, `icsId`, `zone`, `modes`, `stopType`,
+    `lines`, `status`). Branch graph for Northern, District, Central, Met, Elizabeth.
+    ✅ Ids: tube `940GZZLU…`, DLR `940GZZDL…`, tram `940GZZCR…`, Overground and
+    Elizabeth `910G…` (one `9100…`); 146 stops have a `HUB…` `topMostParentId`.
+  - ✅ Names carry mode suffixes: "… Underground Station", "…-Underground",
+    "… DLR Station", "… Rail Station", "… Tram Stop", "(London)"; the geo build
+    strips them (`cleanName`, keeps "Battersea Power Station").
+  - `orderedLineRoutes[]`: `name` (✅ HTML entities like `&harr;`, double and
+    trailing spaces), `naptanIds[]`, `serviceType`. Each is one end-to-end service
+    pattern. ✅ Circle's two routes run Edgware Road → Hammersmith via the loop, so
+    Edgware Road appears twice. Use these to find the previous stop for a
     destination.
+  - ✅ 2026-12-19 build: 20 lines → 509 stops, 1,224 directed segments, 140
+    patterns (15 Night: Central, Jubilee, Northern, Piccadilly, Victoria, Windrush);
+    every stop within 133 m of its lineString (p95 ≤ 1 m).
 - `serviceTypes=Night` gives Night Tube patterns (Phase 5 overnight mode).
 
 ## Headways (gap heatmap prior)

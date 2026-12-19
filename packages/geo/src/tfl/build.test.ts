@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { haversine, type LonLat } from '../geometry.ts';
+import { buildTflNetwork, type LineInput } from './build.ts';
+import type { LineDef } from './lines.ts';
+import type { RouteSequence, SeqStop } from './route-sequence.ts';
+
+const LINE: LineDef = {
+  id: 'testline',
+  mode: 'tube',
+  name: 'Test',
+  colour: '#000000',
+  colourChecked: true,
+};
+
+const stop = (id: string, lon: number, lat = 51.5): SeqStop => ({
+  id,
+  name: `${id} Underground Station`,
+  lon,
+  lat,
+  parent: null,
+});
+
+// A straight track east along 51.5 with stops A (0), B (0.01), C (0.02).
+const A = stop('A', 0);
+const B = stop('B', 0.01);
+const C = stop('C', 0.02);
+const track: LonLat[] = Array.from({ length: 21 }, (_, i): LonLat => [i * 0.001, 51.5]);
+
+function input(over: Partial<RouteSequence> = {}): LineInput {
+  return {
+    line: LINE,
+    data: {
+      lineId: LINE.id,
+      lineStrings: [track],
+      sequences: [
+        { direction: 'outbound', serviceType: 'Regular', stops: [A, B, C] },
+        { direction: 'inbound', serviceType: 'Regular', stops: [C, B, A] },
+      ],
+      routes: [
+        { name: 'A  &harr;  C ', serviceType: 'Regular', naptanIds: ['A', 'B', 'C'] },
+        { name: 'C &harr; A', serviceType: 'Regular', naptanIds: ['C', 'B', 'A'] },
+        { name: 'C &harr; B', serviceType: 'Night', naptanIds: ['C', 'B'] },
+      ],
+      ...over,
+    },
+  };
+}
+
+describe('buildTflNetwork', () => {
+  it('builds stations, directed segments sharing geometry, and patterns', () => {
+    const net = buildTflNetwork([input()]);
+    expect(net.stations.map((s) => [s.id, s.name, s.lines])).toEqual([
+      ['A', 'A', [0]],
+      ['B', 'B', [0]],
+      ['C', 'C', [0]],
+    ]);
+    expect(net.segments).toHaveLength(4);
+    expect(net.geoms).toHaveLength(2);
+    const ab = net.segments.find((s) => s.from === 0 && s.to === 1);
+    const ba = net.segments.find((s) => s.from === 1 && s.to === 0);
+    expect(ab?.geom).toBe(ba?.geom);
+    expect([ab?.rev, ba?.rev]).toEqual([false, true]);
+    // A straight track simplifies to its two ends.
+    expect(net.geoms[ab?.geom ?? -1]).toEqual([0, 51.5, 0.01, 51.5]);
+    const metres = Math.round(haversine([0, 51.5], [0.01, 51.5]));
+    expect(ab?.m).toBe(metres);
+    expect(ab?.runS).toBe(Math.round(metres / (33 / 3.6)));
+    expect(net.patterns.map((p) => [p.name, p.dir, p.night, p.stations])).toEqual([
+      ['A ↔ C', 'outbound', false, [0, 1, 2]],
+      ['C ↔ A', 'inbound', false, [2, 1, 0]],
+      ['C ↔ B', 'inbound', true, [2, 1]],
+    ]);
+    expect(net.report).toEqual({
+      straight: [],
+      detours: [],
+      skippedRoutes: [],
+      uncheckedColours: [],
+    });
+  });
+
+  it('draws a straight segment, and reports it, when no lineString passes a stop', () => {
+    const far = stop('F', 0.03, 51.51); // ≈ 1.1 km north of the track's end
+    const net = buildTflNetwork([
+      input({
+        sequences: [{ direction: 'outbound', serviceType: 'Regular', stops: [C, far] }],
+        routes: [],
+      }),
+    ]);
+    expect(net.report.straight).toEqual([
+      {
+        line: 'testline',
+        from: 'C',
+        to: 'F',
+        m: Math.round(haversine([0.02, 51.5], [0.03, 51.51])),
+      },
+    ]);
+  });
+
+  it('runs a cut on to a station that sits off the track', () => {
+    const off = stop('B', 0.01, 51.5003); // ≈ 33 m north of the track
+    const net = buildTflNetwork([
+      input({
+        sequences: [{ direction: 'outbound', serviceType: 'Regular', stops: [A, off] }],
+        routes: [],
+      }),
+    ]);
+    expect(net.geoms[0]?.slice(-4)).toEqual([0.01, 51.5, 0.01, 51.5003]);
+  });
+
+  it('skips a route that names a stop no sequence has', () => {
+    const net = buildTflNetwork([
+      input({ routes: [{ name: 'A to X', serviceType: 'Regular', naptanIds: ['A', 'X'] }] }),
+    ]);
+    expect(net.patterns).toEqual([]);
+    expect(net.report.skippedRoutes).toEqual([
+      { line: 'testline', name: 'A to X', missing: ['X'] },
+    ]);
+  });
+
+  it('shares identical geometry across lines and records both lines on shared stops', () => {
+    const other: LineInput = { ...input(), line: { ...LINE, id: 'other', colourChecked: false } };
+    const net = buildTflNetwork([input(), other]);
+    expect(net.geoms).toHaveLength(2);
+    expect(net.stations[0]?.lines).toEqual([0, 1]);
+    expect(net.report.uncheckedColours).toEqual(['other']);
+  });
+});

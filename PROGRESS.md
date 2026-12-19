@@ -36,7 +36,9 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
       behind a flag. Needs `services/analytics` on the OptiPlex and an R2 token (Q11).
 - [ ] **Phase 3 – National Rail**: OSM track; NROD (TRUST, SCHEDULE) **and** Rail Data Marketplace
       (Darwin) in `services/ingest`, fused into one NR engine (SPEC §7.5, Q4); NR log rows;
-      rendering. Needs both registrations. 3.5 NR delay v1 after 4 weeks of logs.
+      rendering. Needs both registrations. 3.5 NR delay v1 after 4 weeks of logs. Also start
+      archiving raw timetables on the OptiPlex (TfL TxC weekly, NROD SCHEDULE daily) for Phase 6
+      (ROUTING.md R4).
 - [ ] **Phase 4 – Enhancements**: heat layer, station sheet, line filter, About + attributions,
       PWA, share URLs; overlays (SPEC §13): B1 typical loading, B2 live busyness, B3 step-free
       view, B4 Darwin loading, B5 temperatures; 3.4 BOCPD (off by default), 3.6 crowding nowcast.
@@ -141,7 +143,9 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
 - Phase 0 questions Q1–Q11 are answered (SPEC §15).
 - ❓ R2 may ask for a payment method on file even within the free tier (nothing is charged at
   this usage). Daniel decides when creating the bucket.
-- Phase 6 questions R1–R4 (docs/ROUTING.md §7): asked at the Phase 6 go, not before.
+- Phase 6 questions R1–R4 answered early (docs/ROUTING.md §7): DTD not used (paid feed), the
+  Worker serves bundles (no custom domain), a separate eval key (Daniel registers it), raw
+  timetables archived from Phase 3.
 
 ## Needs Daniel (when)
 
@@ -155,6 +159,7 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
 - Phase 3: **register now for both** NROD and the Rail Data Marketplace (Darwin) (Q4; it takes
   days); 2–3 weekdays of TRUST recording (`ingest record`) before the NR geo build.
 - Phase 4: Network Rail station-lift API credentials (B3).
+- Phase 6 go: a second TfL app key for the 500-query comparison (R3; registered by Daniel).
 
 ## Verified facts (2026-12-19; sources in the Phase 0 PR description)
 
@@ -180,4 +185,5 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
 - ✅ TfL's CDN sets `Date` to the serve time on a hit (offset ≈ 0.1 s while `Age` was 0–42 s).
   First live logger tick: ≈ 8,000 predictions, 63 KB gzipped per tick; trams still empty.
 - Unverified: Network Rail licence wording; TfL rate limit for a registered key; peak-hour
-  arrivals size; lift-route data source; RDM/DTD timetable licence (Phase 6).
+  arrivals size; lift-route data source. RDM/DTD: RDG's pages say regular timetable feeds need
+  a licence fee (R1), so it is not used.

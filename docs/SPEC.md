@@ -454,19 +454,47 @@ bundle time. Network calls use `api-scout`-verified endpoints.
 ### 6.1 TfL lines (Phase 1)
 
 For each line id: `GET /Line/{id}/Route/Sequence/all?serviceTypes=Regular,Night`.
-`lineStrings` (JSON-encoded) give geometry; `stopPointSequences` give stations with
-lat/lon and the branch graph; `orderedLineRoutes` give the patterns.
-Cut each line string at the projected station points to get per-segment
-geometry; where a line string is missing or misaligned (> 150 m from a station),
-fall back to a straight segment and log it. Simplify (Douglas-Peucker, 3 m),
-round to 5 dp (≈ 1 m).
+`stopPointSequences` give stations with lat/lon and the branch graph;
+`orderedLineRoutes` give the patterns. ✅ `lineStrings` turned out to hold only the
+station points, so they draw every line as straight station-to-station chords
+(checked 2026-12-19); they are the fallback, not the geometry.
+
+Geometry follows OpenStreetMap track (`fetch:osm`, the one Overpass query of §6.2,
+which also takes the tube, DLR and tram track and the route relations, plus any
+way a route relation uses whatever its `service` tag). For each station pair
+(`src/osm/track.ts`):
+
+- The ways form an undirected graph joined at shared node ids.
+- Each station snaps to the nearest edge of every way within 250 m (one per way,
+  so a big station's platform and main-line tracks can't crowd the line's own
+  out). With none of the line's own track that close, it may reach 600 m for its
+  own (Heathrow Terminal 5's point is 230 m from any track).
+- A multi-source Dijkstra runs between the two stations' snap points. Ways in
+  the line's own route relations (matched on `ref` or "<name> line", `DLR:` and
+  `London Trams:` names) cost their length; other ways of a kind the mode runs on
+  (tube: subway, rail; DLR: light_rail; Overground and Elizabeth: rail; tram:
+  tram, light_rail) cost 2×; the snap distance costs 3×.
+- A path longer than 2 × the straight distance + 500 m is refused.
+- Without a path, the pair is cut from the TfL lineStrings between the projected
+  station points (within 150 m); without that, it is a straight segment. The
+  build lists every fallback.
+
+A path that ends more than 20 m from its station's point runs on to the point, so
+a train's path ends at the station dot. Simplify (Douglas-Peucker, 3 m), round to
+5 dp (≈ 1 m). ✅ First build (2026-12-19): 619 of 621 station pairs on OSM track;
+the Jubilee line Stratford → West Ham and the Piccadilly line's Heathrow Terminal 4
+loop fell back. Network file: 271 KB, 63 KB gzipped.
 
 ### 6.2 National Rail track (Phase 3)
 
-One Overpass query, run once: `way["railway"="rail"]` in the Greater London bbox
-`[-0.51, 51.28, 0.34, 51.70]` + 2 km buffer, excluding `service=yard|siding|spur`
-and `usage=industrial`. Build a routable graph; route between timing points (6.3)
-with Dijkstra on length. Output is ODbL (§9).
+The Overpass query of §6.1 (`fetch:osm`), run once per build: `railway=rail|subway|
+light_rail|tram` ways in the Greater London bbox `[-0.51, 51.28, 0.34, 51.70]` +
+2 km buffer, plus boxes along the Elizabeth line to Reading and the Metropolitan
+line to Chesham, excluding `service=yard|siding|spur` and `usage=industrial`
+unless a route relation uses the way. The raw file stays in `fixtures/raw/osm/`
+(gitignored); the network file records its date and hash under `sources`. Phase 3
+routes between NR timing points (6.3) on the same graph (`TrackGraph`), without
+the line preference. Output is ODbL (§9).
 
 ### 6.3 Stations and timing points
 
@@ -628,14 +656,14 @@ option if profiling shows decode cost.
 
 ## 9. Licences and attributions
 
-| Source                                 | Licence                                     | Attribution text (About panel; map footer where noted)                                                                                                                            |
-| -------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TfL Unified API                        | TfL Transport Data Service (OGL 2.0 based)  | **"Powered by TfL Open Data"** (footer). The brief's "Data provided by Transport for London" appears on some TfL pages, but the licence text asks for "Powered by TfL Open Data". |
-| TfL data containing OS data            | same                                        | "Contains OS data © Crown copyright and database rights [year]" (❓ only if line geometry includes OS data; check the licence page)                                               |
-| Network Rail open data                 | Network Rail data feeds licence (OGL based) | ❓ "Contains Network Rail Infrastructure Ltd data" per the brief; verify the exact wording on the licence page before Phase 3 (unreachable from the build sandbox)                |
-| NaPTAN                                 | OGL v3                                      | "Contains public sector information licensed under the Open Government Licence v3.0."                                                                                             |
-| OpenStreetMap (NR track, basemap data) | ODbL 1.0                                    | "© OpenStreetMap contributors" linked to the copyright page (footer). The derived `network.v1.json` NR geometry is published under ODbL.                                          |
-| OpenFreeMap tiles                      | free, no limits, attribution required       | "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" (footer, MapLibre attribution control)                                                                                       |
+| Source                                       | Licence                                     | Attribution text (About panel; map footer where noted)                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TfL Unified API                              | TfL Transport Data Service (OGL 2.0 based)  | **"Powered by TfL Open Data"** (footer). The brief's "Data provided by Transport for London" appears on some TfL pages, but the licence text asks for "Powered by TfL Open Data". |
+| TfL data containing OS data                  | same                                        | "Contains OS data © Crown copyright and database rights [year]" (❓ only if line geometry includes OS data; check the licence page)                                               |
+| Network Rail open data                       | Network Rail data feeds licence (OGL based) | ❓ "Contains Network Rail Infrastructure Ltd data" per the brief; verify the exact wording on the licence page before Phase 3 (unreachable from the build sandbox)                |
+| NaPTAN                                       | OGL v3                                      | "Contains public sector information licensed under the Open Government Licence v3.0."                                                                                             |
+| OpenStreetMap (track geometry, basemap data) | ODbL 1.0                                    | "© OpenStreetMap contributors" linked to the copyright page (footer). `network.v1.json` holds geometry derived from OSM track (§6.1, §6.2) and is published under ODbL 1.0.       |
+| OpenFreeMap tiles                            | free, no limits, attribution required       | "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" (footer, MapLibre attribution control)                                                                                       |
 
 Darwin (B4) and the Network Rail station-lift API (B3) get a **text-only**
 attribution on the About panel, naming the source as their licences require,

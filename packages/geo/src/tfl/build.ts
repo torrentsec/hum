@@ -2,9 +2,12 @@
 // (docs/SPEC.md §6.1). Pure: the script does the fetching and writing.
 //
 // Segments are the directed pairs of consecutive stops in every stop sequence and
-// ordered route. Each pair's geometry is cut from the line's lineStrings between
-// the two stops' projections (within 150 m), choosing the shortest cut over all
-// lineStrings; without one it falls back to a straight line, and says so.
+// ordered route. Each pair's geometry follows OpenStreetMap track when a `track`
+// router is given (src/osm/track.ts). Otherwise, or where it finds no path, it is
+// cut from the line's lineStrings between the two stops' projections (within
+// 150 m), choosing the shortest cut over all lineStrings; TfL's lineStrings join
+// station points with straight lines. Without a cut it is a straight line. The
+// report says which pairs fell back.
 
 import {
   cumulative,
@@ -18,6 +21,7 @@ import {
 } from '../geometry.ts';
 import { cleanName } from '../names.ts';
 import type { NetLine, NetPattern, NetSegment, NetStation } from '../network.ts';
+import type { TrackCut } from '../osm/track.ts';
 import type { LineDef, Mode } from './lines.ts';
 import type { RouteSequence, SeqStop } from './route-sequence.ts';
 
@@ -43,7 +47,18 @@ export interface LineInput {
   data: RouteSequence;
 }
 
+/** Finds a station pair's path on real track, or null (src/osm/track.ts). */
+export type TrackRouter = (line: LineDef, a: LonLat, b: LonLat) => TrackCut | null;
+
+export interface BuildOptions {
+  track?: TrackRouter;
+}
+
 export interface BuildReport {
+  /** Station pairs drawn from OSM track. */
+  osm: number;
+  /** Pairs the track router found no path for, drawn from TfL's lineStrings instead. */
+  osmMissing: { line: string; from: string; to: string }[];
   /** Segments drawn straight because no lineString passes both stops. */
   straight: { line: string; from: string; to: string; m: number }[];
   /** Cuts much longer than the straight distance. */
@@ -120,8 +135,21 @@ function reverseFlat(flat: readonly number[]): number[] {
 const byId = <T extends { id: string }>(a: T, b: T): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-export function buildTflNetwork(inputs: readonly LineInput[]): TflNetwork {
+/** Runs the path on to each station point it ends further than JOIN_M from. */
+function joinStations(cut: TrackCut, a: LonLat, b: LonLat): Cut {
+  const path = [...cut.path];
+  if (cut.snapA > JOIN_M) path.unshift(a);
+  if (cut.snapB > JOIN_M) path.push(b);
+  return { path, m: pathLength(path), straight: false };
+}
+
+export function buildTflNetwork(
+  inputs: readonly LineInput[],
+  options: BuildOptions = {},
+): TflNetwork {
   const report: BuildReport = {
+    osm: 0,
+    osmMissing: [],
     straight: [],
     detours: [],
     skippedRoutes: [],
@@ -186,9 +214,12 @@ export function buildTflNetwork(inputs: readonly LineInput[]): TflNetwork {
       if (!g) {
         const a = at(from);
         const b = at(to);
-        const cut = cutBetween(polys, a, b);
         const fromId = (stations[from] as NetStation).id;
         const toId = (stations[to] as NetStation).id;
+        const onTrack = options.track?.(line, a, b) ?? null;
+        if (onTrack) report.osm++;
+        else if (options.track) report.osmMissing.push({ line: line.id, from: fromId, to: toId });
+        const cut = onTrack ? joinStations(onTrack, a, b) : cutBetween(polys, a, b);
         const m = Math.round(cut.m);
         if (cut.straight) report.straight.push({ line: line.id, from: fromId, to: toId, m });
         const straightM = Math.round(haversine(a, b));

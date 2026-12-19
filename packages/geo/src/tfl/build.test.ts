@@ -71,6 +71,8 @@ describe('buildTflNetwork', () => {
       ['C ↔ B', 'inbound', true, [2, 1]],
     ]);
     expect(net.report).toEqual({
+      osm: 0,
+      osmMissing: [],
       straight: [],
       detours: [],
       skippedRoutes: [],
@@ -115,6 +117,33 @@ describe('buildTflNetwork', () => {
     expect(net.report.skippedRoutes).toEqual([
       { line: 'testline', name: 'A to X', missing: ['X'] },
     ]);
+  });
+
+  it('takes geometry from the track router, joining a far station, and falls back without one', () => {
+    // The router knows A–B: a bend 50 m north, ending 30 m short of B's point.
+    const bend: LonLat[] = [
+      [0, 51.5],
+      [0.005, 51.50045],
+      [0.0096, 51.5],
+    ];
+    const net = buildTflNetwork([input()], {
+      track: (line, a, b) => {
+        expect(line.id).toBe('testline');
+        const ab = a[0] === 0 && b[0] === 0.01;
+        const ba = a[0] === 0.01 && b[0] === 0;
+        if (ab) return { path: bend, snapA: 0, snapB: 28 };
+        if (ba) return { path: [...bend].reverse(), snapA: 28, snapB: 0 };
+        return null;
+      },
+    });
+    const ab = net.segments.find((s) => s.from === 0 && s.to === 1);
+    expect(net.geoms[ab?.geom ?? -1]).toEqual([0, 51.5, 0.005, 51.50045, 0.0096, 51.5, 0.01, 51.5]);
+    expect(ab?.m).toBeGreaterThan(Math.round(haversine([0, 51.5], [0.01, 51.5])));
+    // B–C has no track path, so it comes from the lineString, and is reported once.
+    expect(net.report.osm).toBe(1);
+    expect(net.report.osmMissing).toEqual([{ line: 'testline', from: 'B', to: 'C' }]);
+    const bc = net.segments.find((s) => s.from === 1 && s.to === 2);
+    expect(net.geoms[bc?.geom ?? -1]).toEqual([0.01, 51.5, 0.02, 51.5]);
   });
 
   it('shares identical geometry across lines and records both lines on shared stops', () => {

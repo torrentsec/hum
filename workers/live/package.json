@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Worker + Durable Object: TfL polling, snapshot store, WebSocket fan-out.",
+  "description": "Cloudflare Worker + Durable Object: arrivals polling, snapshot store, WebSocket fan-out.",
   "scripts": {
     "dev": "wrangler dev",
     "types": "wrangler types",

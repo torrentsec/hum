@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Stop hook: typecheck only the workspace packages with uncommitted changes
-// (plus the packages that depend on them). Silent when clean. On failure the
-// first time, exit 2 so Claude keeps going and fixes it; if it still fails
-// when Claude stops again, report without blocking to avoid a loop.
+// Stop hook: typecheck the workspace packages changed on this branch
+// (uncommitted, or committed since origin/main) and their dependents. Silent
+// when clean. On failure the first time, exit 2 so Claude keeps going and fixes
+// it; if it still fails when Claude stops again, report without blocking.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,20 +19,32 @@ try {
 }
 if (!existsSync(join(root, 'node_modules'))) process.exit(0);
 
-/** @returns {string[]} */
-function changedFiles() {
+/** @param {string[]} args */
+function git(args) {
   try {
-    const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
+    return execFileSync('git', args, {
       cwd: root,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return out
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => l.slice(3).split(' -> ').pop() ?? '');
   } catch {
-    return [];
+    return '';
   }
+}
+
+/**
+ * Uncommitted files plus everything committed on this branch since it left
+ * origin/main, so work that was committed per CLAUDE.md is still checked.
+ * @returns {string[]}
+ */
+function changedFiles() {
+  const status = git(['status', '--porcelain', '--untracked-files=all'])
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => l.slice(3).split(' -> ').pop() ?? '');
+  const base = git(['merge-base', 'HEAD', 'origin/main']).trim();
+  const branch = base ? git(['diff', '--name-only', `${base}...HEAD`]).split('\n') : [];
+  return [...new Set([...status, ...branch].filter(Boolean))];
 }
 
 /** Map of workspace dir -> { name, deps } */
@@ -54,30 +66,45 @@ function workspace() {
   return pkgs;
 }
 
-const files = changedFiles().filter((f) => /\.(?:m?[jt]sx?|json|jsonc)$/.test(f));
+const files = changedFiles().filter((f) => /\.(?:m?[jt]sx?|json|jsonc|ya?ml)$/.test(f));
 if (files.length === 0) process.exit(0);
 
 const pkgs = workspace();
 /** @type {Set<string>} */
 const targets = new Set();
 let checkRoot = false;
+// Shared config changes can break any package: check everything.
+const ROOT_CONFIG = /^(?:tsconfig\.base\.json|tsconfig\.json|package\.json|pnpm-workspace\.yaml)$/;
 for (const f of files) {
   const [group, name] = f.split('/');
   const dir = `${group}/${name}`;
-  if (group && GROUPS.includes(group) && pkgs.has(dir)) targets.add(dir);
+  if (ROOT_CONFIG.test(f)) {
+    checkRoot = true;
+    for (const d of pkgs.keys()) targets.add(d);
+  } else if (group && GROUPS.includes(group) && pkgs.has(dir)) targets.add(dir);
   else if (/^(?:tools\/|\.claude\/hooks\/|[^/]+\.[cm]?[jt]s$)/.test(f)) checkRoot = true;
 }
-// Add dependents (e.g. a change in packages/engine also checks workers/live).
-for (const dir of [...targets]) {
-  const name = pkgs.get(dir)?.name;
-  for (const [other, meta] of pkgs) if (name && meta.deps.includes(name)) targets.add(other);
+// Add dependents transitively (packages/engine -> workers/live -> ...).
+for (let grew = true; grew;) {
+  grew = false;
+  for (const dir of [...targets]) {
+    const name = pkgs.get(dir)?.name;
+    for (const [other, meta] of pkgs) {
+      if (name && !targets.has(other) && meta.deps.includes(name)) {
+        targets.add(other);
+        grew = true;
+      }
+    }
+  }
 }
 
 /** @type {string[]} */
 const failures = [];
 const run = (/** @type {string} */ label, /** @type {string[]} */ args) => {
   const res = spawnSync('pnpm', args, { cwd: root, encoding: 'utf8' });
-  if (res.status !== 0) {
+  if (res.error) {
+    failures.push(`── ${label} ──\ncould not run pnpm: ${res.error.message}`);
+  } else if (res.status !== 0) {
     const out = `${res.stdout}${res.stderr}`.trim().split('\n').slice(0, 40).join('\n');
     failures.push(`── ${label} ──\n${out}`);
   }

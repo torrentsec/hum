@@ -5,5 +5,12 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["*.ts", "*.js", "tools/**/*.ts", ".claude/hooks/*.mjs"]
+  "include": [
+    "*.ts",
+    "*.js",
+    "*/*/vitest.config.ts",
+    "tools/**/*.ts",
+    ".claude/hooks/*.mjs",
+    ".claude/hooks/lib/*.mjs"
+  ]
 }

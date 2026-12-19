@@ -47,13 +47,10 @@ if (
 }
 const ext = extname(filePath);
 
-if (PRETTIER_EXT.has(ext) && existsSync(bin('prettier'))) {
-  spawnSync(bin('prettier'), ['--write', '--log-level=silent', '--ignore-unknown', filePath], {
-    cwd: root,
-    stdio: 'ignore',
-  });
-}
-
+// ESLint autofix first, then Prettier, so the file always ends up as CI's
+// `format:check` expects. Lint errors are reported after formatting.
+/** @type {string[]} */
+let lintErrors = [];
 if (ESLINT_EXT.has(ext) && existsSync(bin('eslint'))) {
   const res = spawnSync(
     bin('eslint'),
@@ -62,22 +59,30 @@ if (ESLINT_EXT.has(ext) && existsSync(bin('eslint'))) {
   );
   if (res.status === 1) {
     /** @type {Array<{ messages: Array<{ line?: number, column?: number, message: string, ruleId: string | null }> }>} */
-    let results = [];
+    let results;
     try {
       results = JSON.parse(res.stdout);
     } catch {
-      process.exit(0);
+      results = [];
     }
-    const lines = results.flatMap((r) =>
+    lintErrors = results.flatMap((r) =>
       r.messages.map(
         (m) => `${rel}:${m.line ?? 0}:${m.column ?? 0} ${m.message} [${m.ruleId ?? 'parse'}]`,
       ),
     );
-    if (lines.length > 0) {
-      const shown = lines.slice(0, 15);
-      if (lines.length > 15) shown.push(`… ${lines.length - 15} more`);
-      process.stderr.write(`ESLint errors left after --fix:\n${shown.join('\n')}\n`);
-      process.exit(2);
-    }
   }
+}
+
+if (PRETTIER_EXT.has(ext) && existsSync(bin('prettier'))) {
+  spawnSync(bin('prettier'), ['--write', '--log-level=silent', '--ignore-unknown', filePath], {
+    cwd: root,
+    stdio: 'ignore',
+  });
+}
+
+if (lintErrors.length > 0) {
+  const shown = lintErrors.slice(0, 15);
+  if (lintErrors.length > 15) shown.push(`… ${lintErrors.length - 15} more`);
+  process.stderr.write(`ESLint errors left after --fix:\n${shown.join('\n')}\n`);
+  process.exit(2);
 }

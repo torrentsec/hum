@@ -27,10 +27,11 @@ Branch: `claude/bold-thompson-ve5z90` (this session's designated branch).
 
 Phase 1 on a new branch:
 
-1. Get `api.tfl.gov.uk` (and `tiles.openfreemap.org` for the screenshot) allowed in the cloud
-   environment, or run Phase 1 locally.
-2. `api-scout`: probe `/Line/Mode/tube,dlr,overground,elizabeth-line,tram` (confirm the six
-   Overground ids) and one `/Line/{id}/Route/Sequence/all`. Log findings in the tfl-api skill.
+1. Start the session on the **`hum` cloud environment** (allows `api.tfl.gov.uk`; its setup
+   script runs `pnpm install` and is unproven until a fresh session starts on it). The Phase 1
+   screenshot also needs `tiles.openfreemap.org`: request it when the first tile load is refused.
+2. `api-scout`: probe one `/Line/{id}/Route/Sequence/all` per mode (geometry quality, branch
+   data) and recheck tram arrivals during the day (Q6). Log findings in the tfl-api skill.
 3. packages/geo: `build:tfl` script → `apps/web/public/geo/network.v1.json` (§6.1, §6.5), with
    unit tests for cutting, simplification and pattern extraction.
 4. apps/web: Vite + MapLibre, dark style on OpenFreeMap tiles, render all TfL lines, attributions.
@@ -69,8 +70,12 @@ Phase 1 on a new branch:
 - **Q2** OK to use line and station names as plain descriptive text (no logos or marks)?
 - **Q3** Own muted line palette instead of the official line colours?
 - **Q4** NROD or Rail Data Marketplace for Network Rail feeds? (Register early: it takes days.)
-- **Q5** Allow `api.tfl.gov.uk`, `tiles.openfreemap.org`, later `overpass-api.de` and the NaPTAN
-  host in the cloud environment.
+- **Q5** Cloud network: `api.tfl.gov.uk` is now allowed in the new personal `hum` environment;
+  `tiles.openfreemap.org`, `overpass-api.de` and the NaPTAN host will be needed later. The
+  Cloudflare credential lives on the Default environment, so it must be re-added to `hum` before
+  a cloud session can run `wrangler preview` (Phase 2).
+- **Q6** Trams: the API returned no tram predictions at all. Timetable-driven "scheduled" dots, or
+  leave trams out of v1?
 - Approve C2 (web app served by the same Worker instead of Pages) and C3 (wire format change).
 
 ## Needs Daniel (not blocking Phase 1 unless noted)
@@ -92,7 +97,9 @@ Phase 1 on a new branch:
   (Wrangler ≥ 4.135): per-Preview DO namespace and storage; secrets via `wrangler preview secret`.
 - TfL licence attribution: "Powered by TfL Open Data". OpenFreeMap: free, no request limits,
   attribution required.
-- TfL `/Mode/{mode}/Arrivals`: forum evidence of one mode per call. **Not yet probed live**:
-  `api.tfl.gov.uk` is blocked from this cloud sandbox.
-- Unverified: Network Rail licence wording (licence page unreachable from the sandbox);
-  Overground API line ids.
+- TfL (probed 06:15 Sat; details in the tfl-api skill findings log): one mode per arrivals call
+  (comma list → 404); ≈ 4.3 MB JSON per tick off-peak; CDN-cached (max-age 30, s-maxage 60),
+  predictions 38–58 s old; DLR has no vehicle ids; tube responses contain duplicates; no tram
+  predictions anywhere; Overground ids are `liberty lioness mildmay suffragette weaver windrush`.
+- Unverified: Network Rail licence wording (licence page unreachable from the sandbox); TfL rate
+  limit for a registered key; peak-hour arrivals size.

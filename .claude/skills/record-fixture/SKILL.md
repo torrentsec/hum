@@ -99,6 +99,6 @@ Single polls have one frame; sequences have one frame per poll, in order.
 - One `describe` per scenario; assert on positions (`segIdx`, `fraction`), not on
   internal state.
 
-Required scenarios (docs/SPEC.md §5.6): branch junction, loop line, terminus dwell,
+Required scenarios (docs/SPEC.md §5.7): branch junction, loop line, terminus dwell,
 duplicate vehicle, train vanishing, clock skew, empty night feed, plus one
 whole-London frame per mode for the size budget test.

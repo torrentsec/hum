@@ -101,12 +101,17 @@ One instance (`getByName('london')`), SQLite-backed, WebSocket Hibernation API.
 
 **Alarm loop (every 30 s).**
 
-1. Fetch arrivals for the five TfL modes in parallel (`/Mode/{mode}/Arrivals?count=-1`,
-   ❓ one mode per call; try `/Line/{ids}/Arrivals` as a single call). Each fetch
-   has an 8 s timeout. Record HTTP `Date` for clock skew.
+1. Fetch arrivals for `tube`, `dlr`, `overground` and `elizabeth-line` in parallel
+   (`/Mode/{mode}/Arrivals?count=-1`; ✅ one mode per call, a comma list returns 404).
+   Measured 2026-12-19 06:15 (Sat, off-peak): 1.75 + 0.15 + 1.54 + 0.85 MB raw
+   ≈ 4.3 MB (≈ 310 KB gzipped), 0.3–0.65 s each. `/Line/{all ids}/Arrivals` also
+   works as a single call (6.3 MB, 4.7 s): the fallback. Each fetch has an 8 s
+   timeout. Responses are CDN-cached (`max-age=30, s-maxage=60`; prediction
+   `timestamp`s were 38–58 s old), so poll on a 30 s cadence and treat every
+   prediction as an absolute ETA. Record the HTTP `Date` header. Trams: §5.6.
 2. Run the TfL engine (§5) with `now`, the previous tracker state and the network.
 3. Merge the latest NR batch, advanced to `now` (§7.3).
-4. Compute heat (§5.7), build the snapshot (§8), diff against the last broadcast,
+4. Compute heat (§5.8), build the snapshot (§8), diff against the last broadcast,
    send the delta to every socket (`ctx.getWebSockets()`), store the snapshot and
    tracker state in SQLite.
 5. Always reschedule in `finally`, aligned to the next :00 / :30 + 2 s.
@@ -174,10 +179,12 @@ geometry with their reverse. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
 ### 5.2 Per poll: normalise → group → resolve → track
 
 **1. Normalise** each prediction:
-`etaAbs = Date.parse(expectedArrival) − skew`, where `skew` is the median of
-`(timestamp − fetchMidpoint)` over the response (handles TfL clock skew and
-upstream caching age). Drop predictions with `etaAbs − now > 30 min`, unknown
-`lineId`, or a `naptanId` not on that line.
+`etaAbs = Date.parse(expectedArrival) + offset`, where `offset` = our receive time
+− the response's HTTP `Date` (TfL clock skew; normally ≈ 0). Do **not** derive skew
+from `timestamp`: it measures prediction age (✅ 38–58 s at fetch, from CDN
+caching), not clock error, and would shift every ETA by tens of seconds. Drop
+predictions whose `timestamp` is > 120 s old, with `etaAbs − now > 30 min`, an
+unknown `lineId`, or a `naptanId` not on that line.
 
 **2. Group** by `key = lineId + ':' + vehicleId`. (Missing or `000` vehicle ids:
 see §5.5.) Within a group sort by `etaAbs` and de-duplicate identical
@@ -236,19 +243,29 @@ fraction; it is exact and costs no bytes _(proposed: dropped from the wire, §8)
 
 ### 5.4 Clock skew
 
-`skew` (5.2.1) makes the engine independent of TfL's clock and of response age. The
-DO's clock is the reference. The client corrects its own clock from `snap.ts` vs
-receive time (median of the last 5 messages) and animates in server time.
+Absolute ETAs (`expectedArrival`) make the engine independent of response age, and
+`offset` (5.2.1) of TfL's clock. The DO's clock is the reference. The client
+corrects its own clock from `snap.ts` vs receive time (median of the last 5
+messages) and animates in server time.
 
 ### 5.5 Missing vehicle ids
 
-❓ Some modes may return empty or placeholder vehicle ids. Fallback: chain
-predictions with the same `(lineId, direction, destinationNaptanId)` into trips by
-ETA consistency (`eta(k+1) ≈ eta(k) + runS(k, k+1) ± 60 s`), then key the trip by
+✅ Needed: **every DLR prediction has a blank `vehicleId`** (275/275), and 22 of
+2,785 tube predictions do (2026-12-19 probe). Fallback: chain predictions with the
+same `(lineId, direction, destinationNaptanId)` into trips by ETA consistency
+(`eta(k+1) ≈ eta(k) + runS(k, k+1) ± 60 s`), then key the trip by
 `lineId:dest:firstEta`. Tracker memory then matches trips across polls by nearest
-predicted position on the same pattern. Built only if fixtures show it is needed.
+predicted position on the same pattern. Part of Phase 2, with a DLR fixture.
 
-### 5.6 Required tests (recorded fixtures; see the record-fixture skill)
+### 5.6 Trams (open, Q6)
+
+✅ On 2026-12-19 at 06:15 (Saturday) the API returned **zero** tram predictions from
+`/Mode/tram/Arrivals`, `/Line/tram/Arrivals` and `/StopPoint/{tram stop}/Arrivals`,
+while trams are in service. Recheck during the day before concluding. If it holds,
+there is no live source: draw trams from the timetable as "scheduled" dots (flag 16,
+dimmer, labelled "scheduled" in the station sheet), or leave them out of v1.
+
+### 5.7 Required tests (recorded fixtures; see the record-fixture skill)
 
 | Case                                                                | Expectation                                                                                        |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -267,7 +284,7 @@ predicted position on the same pattern. Built only if fixtures show it is needed
 
 Coverage target for `packages/engine`: ≥ 90 % lines.
 
-### 5.7 Heat (gap and delay)
+### 5.8 Heat (gap and delay)
 
 Per directed segment, a heat level 0–3, broadcast only when non-zero.
 
@@ -389,7 +406,7 @@ type TrainTuple = [
   f: number, // fraction × 1000, integer 0..1000
   eta: number, // seconds until f reaches 1000; -1 = holding (dwell/unknown)
   delay: number, // seconds, signed; 0 for TfL modes
-  flags: number, // 1 dwell · 2 uncertain · 4 stale · 8 national rail
+  flags: number, // 1 dwell · 2 uncertain · 4 stale · 8 national rail · 16 scheduled
 ];
 interface Snapshot {
   v: 1;
@@ -436,8 +453,9 @@ endorsed by any transport operator."
 ## 10. Cost model
 
 Per-invocation CPU on the **Workers Free plan is 10 ms**, and Durable Objects have
-the same per-invocation CPU limit as Workers. Parsing the arrivals feeds (❓
-expected several MB of JSON per tick) and running the engine will exceed 10 ms.
+the same per-invocation CPU limit as Workers. The arrivals feeds are ✅ ≈ 4.3 MB of
+JSON per tick even off-peak (§4.2); `JSON.parse` alone takes tens of milliseconds,
+before the engine runs. That cannot fit in 10 ms.
 
 | Option              | Where TfL polling + engine run                                        | Monthly cost                                                                             | Trade-off                                                     |
 | ------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -489,8 +507,9 @@ Changes, with evidence:
   for the next snapshot (§8).
 - **C4. Attribution wording**: "Powered by TfL Open Data" per the TfL licence;
   add OSM/ODbL, OpenFreeMap and NaPTAN attributions (§9).
-- **C5. Arrivals cadence**: probably one call per mode, 5 per 30 s (still constant
-  per interval). Verify `/Line/{ids}/Arrivals` as a single call.
+- **C5. Arrivals cadence**: ✅ one call per mode, 4 per 30 s in parallel (still
+  constant per interval). `/Line/{all ids}/Arrivals` is a working single-call
+  fallback but is slower (4.7 s vs ≤ 0.65 s) and larger.
 - **C6. Exclude Overground and Elizabeth line TOCs from TRUST** to avoid drawing a
   train twice.
 - **C7. NR segments from recorded TRUST pairs** (§7.3): needs Daniel to run the
@@ -506,6 +525,9 @@ Questions for Daniel:
   imply official"), with lines still distinguishable?
 - **Q4.** Network Rail access: NROD or Rail Data Marketplace? Registering takes
   days, so starting now avoids blocking Phase 3.
-- **Q5.** Cloud sessions need these hosts allowed: `api.tfl.gov.uk` (Phase 1–2),
-  `tiles.openfreemap.org` (map screenshots), `overpass-api.de` and the NaPTAN host
-  (Phase 3).
+- **Q5.** Cloud sessions need these hosts allowed: `api.tfl.gov.uk` (now allowed
+  in the new `hum` environment), later `tiles.openfreemap.org` (map screenshots),
+  `overpass-api.de` and the NaPTAN host (Phase 3).
+- **Q6.** Trams: the API returned no tram predictions at all (§5.6). If that holds
+  during the day, show trams as timetable-driven "scheduled" dots (dimmer, labelled
+  as scheduled), or leave trams out of v1?

@@ -1,10 +1,14 @@
-// services/ingest entry point. For now it runs only the interim TfL logger
-// (docs/SPEC.md §14.1, Q8); the engines and the push to the Worker come in
-// Phase 2. Configuration comes from the environment (see env.example).
+// services/ingest entry point: the TfL logger (docs/SPEC.md §14.1, Q8) and,
+// when configured, the live engine and push to the Worker (§4.2) on the same
+// fetches. Configuration comes from the environment (see env.example).
 
-import { accessSync, constants, mkdirSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadNetwork } from '@hum/engine';
+import type { NetworkFile } from '@hum/geo';
+import { LivePipeline } from './live/pipeline.ts';
 import { ObsWriter } from './obs/writer.ts';
 import { TflLogger } from './logger.ts';
 import { redact } from './tfl/client.ts';
@@ -12,6 +16,33 @@ import { nextTickAt } from './schedule.ts';
 
 /** /healthz turns unhealthy when nothing was written, or no fetch succeeded, for this long. */
 const STALE_MS = 180_000;
+
+/** The network build the web app ships (the Docker image keeps the repo layout). */
+const NETWORK_FILE = fileURLToPath(
+  new URL('../../../apps/web/public/geo/network.v1.json', import.meta.url),
+);
+
+/**
+ * The live engine and push (SPEC §4.2), when INGEST_URL and INGEST_TOKEN are
+ * set; otherwise ingest only logs.
+ */
+function startLive(env: NodeJS.ProcessEnv, root: string): LivePipeline | null {
+  const url = env['INGEST_URL'] ?? '';
+  const token = env['INGEST_TOKEN'] ?? '';
+  if (url === '' || token === '' || url.includes('<')) {
+    console.info('live push off: INGEST_URL or INGEST_TOKEN not set');
+    return null;
+  }
+  const path = env['NETWORK_FILE'] ?? NETWORK_FILE;
+  const net = loadNetwork(JSON.parse(readFileSync(path, 'utf8')) as NetworkFile);
+  console.info(`live push on: network ${net.hash}, ${String(net.segments.length)} segments`);
+  return new LivePipeline(net, {
+    url,
+    token,
+    statePath: join(root, 'tracker.json'),
+    boot: Date.now(),
+  });
+}
 
 function main(): void {
   const env = process.env;
@@ -45,11 +76,13 @@ function main(): void {
     },
   );
   writer.recover(Date.now());
-  const logger = new TflLogger(writer, {
-    base: 'https://api.tfl.gov.uk',
-    key,
-    timeoutMs: 8_000,
-  });
+  const live = startLive(env, root);
+  const logger: TflLogger = new TflLogger(
+    writer,
+    { base: 'https://api.tfl.gov.uk', key, timeoutMs: 8_000 },
+    console,
+    live ? (tickMs, responses) => live.tick(tickMs, responses, logger.health) : null,
+  );
 
   console.info(
     `ingest logger: writing under ${join(root, 'obs')}; TfL key ${key ? 'set' : 'not set (anonymous)'}`,

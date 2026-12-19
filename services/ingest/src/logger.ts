@@ -1,11 +1,13 @@
-// The interim TfL logger (docs/SPEC.md §14.1, Q8): every 30 s, all arrivals
-// predictions for five modes; every 2 min, line status on change. No engine
-// yet, so `tt` is empty and `rows` is "all". A tick never throws.
+// The TfL logger (docs/SPEC.md §14.1, Q8): every 30 s, all arrivals
+// predictions for five modes; every 2 min, line status on change. The live
+// engine runs on the same responses through `onArrivals` (no second fetch);
+// its train tuples are not logged yet, so `tt` is empty and `rows` is "all".
+// A tick never throws.
 
 import type { Context, SpoolRow } from './obs/format.ts';
 import type { ObsWriter } from './obs/writer.ts';
 import { clockOffset, MODES, predictionRows, responseOffset } from './tfl/arrivals.ts';
-import { getJson, type ClientOptions } from './tfl/client.ts';
+import { getJson, type ClientOptions, type Fetched } from './tfl/client.ts';
 import { parseStatus, STATUS_PATH, StatusTracker } from './tfl/status.ts';
 
 export const ENGINE_VERSION = 'logger-0.1.0';
@@ -44,6 +46,18 @@ export interface Log {
   error: (line: string) => void;
 }
 
+/** One mode's arrivals response, as fetched this tick. */
+export interface ArrivalsFetch {
+  mode: string;
+  fetched: Fetched;
+}
+
+/**
+ * Runs on each tick's arrivals before they are logged (SPEC §4.2: the push goes
+ * first). Its failures are caught and logged; it never stops the logger.
+ */
+export type ArrivalsHook = (tickMs: number, responses: readonly ArrivalsFetch[]) => Promise<void>;
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export class TflLogger {
@@ -61,12 +75,19 @@ export class TflLogger {
   private readonly writer: ObsWriter;
   private readonly client: ClientOptions;
   private readonly log: Log;
+  private readonly onArrivals: ArrivalsHook | null;
   private lastAlert = 0;
 
-  constructor(writer: ObsWriter, client: ClientOptions, log: Log = console) {
+  constructor(
+    writer: ObsWriter,
+    client: ClientOptions,
+    log: Log = console,
+    onArrivals: ArrivalsHook | null = null,
+  ) {
     this.writer = writer;
     this.client = client;
     this.log = log;
+    this.onArrivals = onArrivals;
   }
 
   async tick(tickMs: number): Promise<void> {
@@ -87,6 +108,19 @@ export class TflLogger {
       Promise.all(MODES.map((mode) => getJson(`/Mode/${mode}/Arrivals?count=-1`, this.client))),
       pollStatus ? getJson(STATUS_PATH, this.client) : Promise.resolve(null),
     ]);
+
+    if (this.onArrivals) {
+      try {
+        await this.onArrivals(
+          tickMs,
+          results.map((fetched, i) => ({ mode: MODES[i] ?? 'unknown', fetched })),
+        );
+      } catch (error) {
+        this.log.error(
+          `arrivals hook failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
 
     const offset = clockOffset(results);
     const rows: SpoolRow[] = [['o', tickMs, offset]];

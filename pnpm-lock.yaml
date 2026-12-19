@@ -60,7 +60,14 @@ importers:
 
   packages/geo: {}
 
-  services/ingest: {}
+  services/ingest:
+    dependencies:
+      '@hum/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
+      '@hum/geo':
+        specifier: workspace:*
+        version: link:../../packages/geo
 
   workers/live:
     devDependencies:

@@ -1,0 +1,12 @@
+# Build context for services/ingest (context: repo root). Allowlist: only what
+# the Dockerfile copies is sent to the Docker daemon, so env files, the data
+# folder and node_modules never leave the working tree.
+*
+!packages/geo/package.json
+!packages/geo/src/**
+!packages/engine/package.json
+!packages/engine/src/**
+!apps/web/public/geo/network.v1.json
+!services/ingest/package.json
+!services/ingest/src/**
+**/*.test.ts

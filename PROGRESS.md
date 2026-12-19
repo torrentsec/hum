@@ -4,12 +4,11 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 0 approved by Daniel on 2026-12-19**, with "stick to the free tier for everything". His
-answers are applied (SPEC §15): a $0 design where `services/ingest` on the OptiPlex polls TfL, runs
-the engines and writes the logs, and the Worker + DO only store and fan out. The **interim logger**
-(Q8) is built, reviewed and ready to run (`services/ingest/README.md`). PR #1 (Phase 0) was
-merged on 2026-12-19; PR #2 (checkpoint decisions, Phase 6 design, the logger) waits for Daniel.
-Start the logger before Monday 21 Dec. Next: Phase 1.
+**Phase 1 is at its checkpoint (2026-12-19)**: `network.v1.json` (20 lines, 509 stations, 621
+station pairs, 619 of them drawn along OpenStreetMap track) and the static dark map, in the
+Phase 1 PR with screenshots. Phase 0 and the interim logger were merged in PRs #1 and #2. The $0
+design (SPEC §15): `services/ingest` on the OptiPlex polls TfL, runs the engines and writes the
+logs; the Worker + DO only store and fan out. Start the logger before Monday 21 Dec.
 
 ## Phases
 
@@ -20,8 +19,11 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
       30 s and line status on change, in the SPEC §14.2 format, spooled so restarts lose nothing.
       Reviewer findings fixed (spool can't block, no overwrites, fsync, health needs a usable
       fetch); 43 tests; live ticks and the Docker image verified here.
-- [ ] **Phase 1 – Geo data**: packages/geo TfL scripts, committed `network.v1.json` (plus the
-      station-name alias table for `currentLocation`), static dark map. Checkpoint: screenshot.
+- [x] **Phase 1 – Geo data**: `fetch:tfl`, `fetch:osm`, `build:tfl` → committed
+      `network.v1.json` (63 KB gzipped, `sources` provenance, alias table for `currentLocation`,
+      `check:locations`: 96 % of live tube locations match); OSM track router; official colours
+      (Colour Standard issue 11); static dark map on OpenFreeMap. **Checkpoint: screenshots in the
+      Phase 1 PR, waiting for Daniel.**
 - [ ] **Phase 2 – Live TfL trains** ($0 design, SPEC §3–4). Needs the R2 bucket and token (Q7, Q11).
   - [ ] 2.1 **Logging to R2**: upload queue (S3 API, bucket-scoped token), `next3` row selection
         once trips exist, `/healthz` obs block, R2-failure tests. The writer and format exist.
@@ -34,7 +36,8 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
 - [ ] **Phase 2b – Replay and first algorithms** (needs ≈ 3 normal days of logs; RESEARCH.md):
       `pnpm replay`, metrics report; 3.1 learned run times, 3.2 Kalman, 3.3 conformal ranges, each
       behind a flag. Needs `services/analytics` on the OptiPlex and an R2 token (Q11).
-- [ ] **Phase 3 – National Rail**: OSM track; NROD (TRUST, SCHEDULE) **and** Rail Data Marketplace
+- [ ] **Phase 3 – National Rail**: NR timing points routed on the OSM `TrackGraph` (built in
+      Phase 1); NROD (TRUST, SCHEDULE) **and** Rail Data Marketplace
       (Darwin) in `services/ingest`, fused into one NR engine (SPEC §7.5, Q4); NR log rows;
       rendering. Needs both registrations. 3.5 NR delay v1 after 4 weeks of logs. Also start
       archiving raw timetables on the OptiPlex (TfL TxC weekly, NROD SCHEDULE daily) for Phase 6
@@ -67,14 +70,13 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
 
 ## Next step
 
-1. Daniel merges PR #2 and starts the interim logger on the OptiPlex (README steps). Then this
-   branch restarts from `main`.
-2. Phase 1: `api-scout` probes one `/Line/{id}/Route/Sequence/all` per mode; `build:tfl` →
-   `network.v1.json` with its `sources` provenance list (SPEC §14.2); official line colours (Q3);
-   dark static map; screenshot (request `tiles.openfreemap.org` when the first tile load is
-   refused). The interim logger's tram rows settle Q6 (live or timetable dots).
-3. Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
-   reach R2.
+1. Daniel reviews the Phase 1 checkpoint (PR screenshots) and starts the interim logger on the
+   OptiPlex (README steps) if not yet running.
+2. Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
+   reach R2. Then 2.2, the engine, test-first against recorded fixtures.
+3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
+   relation-member ways fix the 2 fallback pairs (SPEC §6.1); offset lines that share one
+   track (District/Circle/H&C) in Phase 5's visual pass.
 
 ## Decisions (one line each, with rationale)
 
@@ -137,6 +139,26 @@ Start the logger before Monday 21 Dec. Next: Phase 1.
   for every hold; `sent` (ms) for client clock sync.
 - 2026-12-19 Underground air quality skipped: no machine-readable Underground table exists on the
   London Datastore (1,315 datasets searched); the brief said skip if it needs PDF scraping.
+
+- 2026-12-19 **Geometry from OpenStreetMap track**, not TfL `lineStrings`: those hold only the
+  station points (straight chords). Dijkstra on the OSM track graph, preferring the line's own
+  route relations; TfL cut and straight lines are logged fallbacks (SPEC §6.1).
+- 2026-12-19 Station snapping keeps one edge per way (big stations' platforms and main lines
+  crowded out the line's own track) and reaches 600 m for its own only when nothing closer.
+- 2026-12-19 **Line colours from TfL's Colour Standard issue 11** (Overground swatches sampled from
+  TfL's 2024 lines PDF): two colour lists found online were wrong or out of date.
+- 2026-12-19 `network.v1.json` contains OSM-derived geometry, so it is published under ODbL 1.0
+  (`apps/web/public/geo/NOTICE.md`, SPEC §9); the map footer already credits OpenStreetMap.
+- 2026-12-19 Overpass: `overpass-api.de` sometimes resets connections from the sandbox; the fetch
+  tries two mirrors and retries for 3 rounds. Hosts allowed by Daniel on the `hum` environment.
+- 2026-12-19 Web: MapLibre's worker is shipped via `?url` + `setWorkerUrl` (bundling breaks its
+  default path); layers go on at `style.load` so lines show without tiles; portrait screens open
+  on zones 1–4; the view lives in the URL hash; rotation and pitch are off (calm map).
+- 2026-12-19 Northern line (#000000) gets a grey glow (luminance < 0.02), so it shows on the dark
+  map while the core keeps the official colour.
+- 2026-12-19 Station names: one manual alias (`Heathrow Terminal 2,3`) plus `Pla?t?f?orm` for the
+  "Plaform" typo; the other 4 % of misses need parser logic (non-stopping stations, junctions),
+  written up in SPEC §5.9 for Phase 2.
 
 ## Open questions
 

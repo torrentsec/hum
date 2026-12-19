@@ -230,6 +230,27 @@ describe('tracker', () => {
     expect(flagsOf(b) & FLAG_STALE).toBe(0);
   });
 
+  it('picks up where it left off after a restart', () => {
+    const tr = new Tracker(net);
+    const stops = [pred(net, 'l', 'C', 60), pred(net, 'l', 'D', 180)];
+    const a = only(poll(tr, 0, stops));
+    const saved: unknown = JSON.parse(JSON.stringify(tr.save()));
+    const back = Tracker.restore(net, saved);
+    expect(only(poll(back, 30, stops))).toMatchObject({ id: a.id, fraction: 0.75 });
+    const other = poll(back, 60, [...stops, pred(net, 'l', 'B', 90, { vehicle: '102' })]);
+    expect(other.trains.find((t) => t.vehicle === '102')?.id).toBeGreaterThan(a.id);
+  });
+
+  it('starts afresh from state saved for another network build, or from garbage', () => {
+    const tr = new Tracker(net);
+    poll(tr, 0, [pred(net, 'l', 'C', 60), pred(net, 'l', 'D', 180)]);
+    const saved = { ...tr.save(), net: 'another-build' };
+    expect(poll(Tracker.restore(net, saved), 30, []).trains).toHaveLength(0);
+    for (const junk of [null, 42, 'x', {}, { net: net.hash, trains: 'no' }]) {
+      expect(poll(Tracker.restore(net, junk), 30, []).trains).toHaveLength(0);
+    }
+  });
+
   it('finds the way forward along the segment graph, never back', () => {
     const ab = seg('l', 'A', 'B') ?? -1;
     const cd = seg('l', 'C', 'D') ?? -1;

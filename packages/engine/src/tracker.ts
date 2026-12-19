@@ -167,6 +167,33 @@ function score(
 
 const vehicleKey = (line: number, vehicle: string) => `${String(line)}:${vehicle}`;
 
+/**
+ * What ingest keeps across restarts (SPEC §4: the `tracker` table). It holds
+ * indexes into one network build, so it is only restored onto that build.
+ */
+export interface TrackerState {
+  net: string;
+  nextId: number;
+  lastNow: number | null;
+  trains: Train[];
+}
+
+function isTrain(net: Network, x: unknown): x is Train {
+  if (typeof x !== 'object' || x === null) return false;
+  const t = x as Record<string, unknown>;
+  return (
+    typeof t.id === 'number' &&
+    typeof t.line === 'number' &&
+    typeof t.seg === 'number' &&
+    net.segments[t.seg]?.line === t.line &&
+    typeof t.fraction === 'number' &&
+    typeof t.eta === 'number' &&
+    typeof t.key === 'string' &&
+    typeof t.n === 'number' &&
+    typeof t.unseen === 'number'
+  );
+}
+
 export class Tracker {
   private readonly trains = new Map<number, Train>();
   private nextId = 1;
@@ -176,6 +203,28 @@ export class Tracker {
 
   constructor(net: Network) {
     this.net = net;
+  }
+
+  save(): TrackerState {
+    return {
+      net: this.net.hash,
+      nextId: this.nextId,
+      lastNow: this.lastNow,
+      trains: [...this.trains.values()].map((t) => ({ ...t })),
+    };
+  }
+
+  /** A tracker from saved state; a fresh one if the state is for another network build or broken. */
+  static restore(net: Network, state: unknown): Tracker {
+    const tr = new Tracker(net);
+    if (typeof state !== 'object' || state === null) return tr;
+    const s = state as Partial<Record<keyof TrackerState, unknown>>;
+    if (s.net !== net.hash || !Array.isArray(s.trains)) return tr;
+    for (const t of s.trains) if (isTrain(net, t)) tr.trains.set(t.id, { ...t });
+    const maxId = Math.max(0, ...tr.trains.keys());
+    tr.nextId = Math.max(typeof s.nextId === 'number' ? s.nextId : 1, maxId + 1);
+    tr.lastNow = typeof s.lastNow === 'number' ? s.lastNow : null;
+    return tr;
   }
 
   update(trips: readonly Trip[], now: number): TrackResult {

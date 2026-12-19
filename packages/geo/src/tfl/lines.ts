@@ -1,7 +1,8 @@
 // The TfL lines in the network (docs/SPEC.md §6.1; ids per the tfl-api skill).
-// Names are plain text and colours are the official line colours (SPEC §15 Q2, Q3).
-// `colourChecked` is false until the value is checked against TfL's published
-// colour standard; the build reports any unchecked colour.
+// Names are plain text and colours are the official line colours (SPEC §15 Q2, Q3),
+// ✅ from TfL's Colour Standard, Issue 11 (content.tfl.gov.uk/tfl-colour-standard.pdf,
+// RGB values, checked 2026-12-19). `colourChecked` is false for a value not yet
+// checked there; the build reports any.
 
 export type Mode = 'tube' | 'dlr' | 'overground' | 'elizabeth-line' | 'tram';
 
@@ -18,28 +19,28 @@ const line = (id: string, mode: Mode, name: string, colour: string): LineDef => 
   mode,
   name,
   colour,
-  colourChecked: false,
+  colourChecked: true,
 });
 
 export const TFL_LINES: readonly LineDef[] = [
-  line('bakerloo', 'tube', 'Bakerloo', '#B36305'),
-  line('central', 'tube', 'Central', '#E32017'),
-  line('circle', 'tube', 'Circle', '#FFD300'),
-  line('district', 'tube', 'District', '#00782A'),
-  line('hammersmith-city', 'tube', 'Hammersmith & City', '#F3A9BB'),
-  line('jubilee', 'tube', 'Jubilee', '#A0A5A9'),
-  line('metropolitan', 'tube', 'Metropolitan', '#9B0056'),
+  line('bakerloo', 'tube', 'Bakerloo', '#B26300'),
+  line('central', 'tube', 'Central', '#DC241F'),
+  line('circle', 'tube', 'Circle', '#FFC80A'),
+  line('district', 'tube', 'District', '#007D32'),
+  line('hammersmith-city', 'tube', 'Hammersmith & City', '#F589A6'),
+  line('jubilee', 'tube', 'Jubilee', '#838D93'),
+  line('metropolitan', 'tube', 'Metropolitan', '#9B0058'),
   line('northern', 'tube', 'Northern', '#000000'),
-  line('piccadilly', 'tube', 'Piccadilly', '#003688'),
-  line('victoria', 'tube', 'Victoria', '#0098D4'),
-  line('waterloo-city', 'tube', 'Waterloo & City', '#95CDBA'),
-  line('dlr', 'dlr', 'DLR', '#00A4A7'),
-  line('liberty', 'overground', 'Liberty', '#61686B'),
-  line('lioness', 'overground', 'Lioness', '#FFA600'),
-  line('mildmay', 'overground', 'Mildmay', '#006FE6'),
-  line('suffragette', 'overground', 'Suffragette', '#18A95D'),
-  line('weaver', 'overground', 'Weaver', '#9B0058'),
-  line('windrush', 'overground', 'Windrush', '#DC241F'),
-  line('elizabeth', 'elizabeth-line', 'Elizabeth', '#6950A1'),
-  line('tram', 'tram', 'Tram', '#84B817'),
+  line('piccadilly', 'tube', 'Piccadilly', '#0019A8'),
+  line('victoria', 'tube', 'Victoria', '#039BE5'),
+  line('waterloo-city', 'tube', 'Waterloo & City', '#76D0BD'),
+  line('dlr', 'dlr', 'DLR', '#00AFAD'),
+  line('liberty', 'overground', 'Liberty', '#5D6061'),
+  line('lioness', 'overground', 'Lioness', '#FAA61A'),
+  line('mildmay', 'overground', 'Mildmay', '#0077AD'),
+  line('suffragette', 'overground', 'Suffragette', '#5BBD72'),
+  line('weaver', 'overground', 'Weaver', '#823A62'),
+  line('windrush', 'overground', 'Windrush', '#ED1B00'),
+  line('elizabeth', 'elizabeth-line', 'Elizabeth', '#60399E'),
+  line('tram', 'tram', 'Tram', '#5FB526'),
 ];

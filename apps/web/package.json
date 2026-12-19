@@ -1,0 +1,11 @@
+{
+  "name": "@hum/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Hum web client: MapLibre + deck.gl, hosted on Cloudflare.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  }
+}

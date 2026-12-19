@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "hum-live",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  // Worker Previews (`wrangler preview --name <branch>`): each Preview gets its
+  // own Durable Object namespace. Preview-only vars and bindings go here.
+  "previews": {},
+  // Phase 2 adds: the LiveMap Durable Object binding + new_sqlite_classes
+  // migration, and vars. Secrets (TFL_APP_KEY, INGEST_TOKEN) are set by
+  // Daniel with `wrangler secret put`; locally they live in .dev.vars.
+}

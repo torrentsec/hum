@@ -1,0 +1,14 @@
+{
+  "name": "@hum/geo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Build-time scripts that produce the static GeoJSON and station index under apps/web/public/geo.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  }
+}

@@ -14,7 +14,7 @@ deliberately). Check the DOI or arXiv id before quoting any detail.
 monotonic forward progress, scheduled or fallback `runS`.
 
 **Replay harness** (Phase 2b, `pnpm replay --from --to --algo <name>`): streams the
-R2 logs (or a local mirror) through an algorithm exactly as the DO would, with
+R2 logs (or the OptiPlex's local copy) through an algorithm exactly as ingest would, with
 `now` taken from the log. Offline only. Output: a markdown + JSON report under
 `reports/replay/` (gitignored), run through the `test-runner` agent.
 
@@ -40,8 +40,8 @@ p90`.
 - **Adaptation**: from the logs, a segment traversal is the time between the
   arrival at P and the arrival at N for the same trip (arrivals as defined above,
   including interpolated skipped stations); dwell = "At X" span. Nightly job in
-  `services/analytics` on the OptiPlex writes `segment-stats.json` to R2; the DO
-  loads it at start and daily. Cells with `count < 20` fall back to the slot's day
+  `services/analytics` on the OptiPlex writes `segment-stats.json` next to the logs;
+  ingest loads it at start and daily. Cells with `count < 20` fall back to the slot's day
   type, then to the scheduled `runS`.
 - **Evaluate**: replay with learned `runS` vs scheduled `runS`: jump size and
   backward moves must drop, arrival MAE must not rise.
@@ -146,8 +146,9 @@ planned. Revisit only if 3.2 and 3.5 plateau and a year of logs exists.
 | 3.6 crowding    | 4     | Phase 4 + 2 weeks                          | rank correlation with Darwin                 |
 | 3.7 GNN         | –     | out of scope                               | –                                            |
 
-Dates assume logging is live by about 23 December 2026; each slips day for day
-if logging starts later.
+Dates assume the interim logger runs from 21 December 2026 (Q8, SPEC §14.1), which
+gives three normal weekdays (21–23 Dec) before the holiday period; each date slips
+day for day if logging starts later.
 
 ## R. Routing references (Phase 6, docs/ROUTING.md)
 

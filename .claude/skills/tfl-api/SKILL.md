@@ -164,6 +164,14 @@ pmPeakTimeBand, isFound, isAlwaysQuiet, timeBands[96] }`, each band
 Add dated, verified findings here (newest first). Anonymous requests were enough for
 all of these probes.
 
+- 2026-12-19 07:02 UTC (Sat), first live tick of the interim logger: on CDN hits
+  the `Date` header is the **serve** time: `receivedAt − Date` ≈ 0.1 s on all five
+  arrivals feeds while `Age` was 42 / 22 / 4 / 0 / 35 s (tube, dlr, overground,
+  elizabeth-line, tram). So the clock offset is `receivedAt − Date`, without `Age`
+  (docs/SPEC.md §5.2). 7,958 predictions, 63 KB gzipped per tick in the log format;
+  tram still empty at 07:02 London time. Node's built-in fetch needs
+  `NODE_USE_ENV_PROXY=1` behind the cloud sandbox's proxy (not on the OptiPlex).
+
 - 2026-12-19 06:20 UTC: line status, crowding Live/Sat, lifts v2, StopPoint, SignalR
   negotiate, NUMBAT, platform temperatures (sections above). Two tube frames one
   refresh apart: 2,447 matched (vehicle, stop) pairs, `timestamp` advanced 27 s

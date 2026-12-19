@@ -4,31 +4,37 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 0 (Bootstrap) is done and waiting at its checkpoint.** Daniel must approve the plan,
-the engine design (docs/SPEC.md §5), the scope additions (SPEC §12–14, docs/RESEARCH.md) and the
-proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z90`, draft PR #1.
+**Phase 0 approved by Daniel on 2026-12-19**, with "stick to the free tier for everything". His
+answers are applied (SPEC §15): a $0 design where `services/ingest` on the OptiPlex polls TfL, runs
+the engines and writes the logs, and the Worker + DO only store and fan out. The **interim logger**
+(Q8) is built and ready to run (`services/ingest/README.md`). Waiting for Daniel to merge PR #1
+(branch `claude/bold-thompson-ve5z90`) and start the logger before Monday 21 Dec. Next: Phase 1.
 
 ## Phases
 
 - [x] **Phase 0 – Bootstrap**: CLAUDE.md, SPEC, PROGRESS; `.claude/` settings, hooks, agents,
       skills; `.mcp.json`; pnpm monorepo scaffold (tooling only); CI. Scope additions folded in
-      and every new source probed. Reviewer findings fixed. **Checkpoint.**
+      and every new source probed. Reviewer findings fixed. **Checkpoint passed 2026-12-19.**
+- [x] **Interim logger** (Q8): `services/ingest` logs all arrivals (5 modes incl. trams) every
+      30 s and line status on change, in the SPEC §14.2 format, spooled so restarts lose nothing.
+      31 tests; one live tick and the Docker image verified here.
 - [ ] **Phase 1 – Geo data**: packages/geo TfL scripts, committed `network.v1.json` (plus the
       station-name alias table for `currentLocation`), static dark map. Checkpoint: screenshot.
-- [ ] **Phase 2 – Live TfL trains**. Needs `TFL_APP_KEY` and the R2 bucket (Q7).
-  - [ ] 2.1 **History logging first** (URGENT, SPEC §14): DO alarm poll, `obs_buffer`, 5-min
-        gzipped NDJSON to R2, status-change log, `/health` obs block, tests (round trip,
-        dictionaries, day boundary, R2 failure). Needs no geo, so it can run alongside Phase 1.
-  - [ ] 2.2 Engine, test-first: normalise (Date + Age offset), trips, segment resolution,
-        tracker (SPEC §5.2), `parseLocation()` with one fixture per class (A2, §5.9).
-  - [ ] 2.3 DO snapshot + WebSocket + client animation (SPEC §8, §11). Engine rows join the log.
+- [ ] **Phase 2 – Live TfL trains** ($0 design, SPEC §3–4). Needs the R2 bucket and token (Q7, Q11).
+  - [ ] 2.1 **Logging to R2**: upload queue (S3 API, bucket-scoped token), `next3` row selection
+        once trips exist, `/healthz` obs block, R2-failure tests. The writer and format exist.
+  - [ ] 2.2 Engine in ingest, test-first: normalise (offset = receivedAt − Date), trips, segment
+        resolution, tracker (SPEC §5.2), `parseLocation()` with one fixture per class (A2, §5.9).
+  - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
+        client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
   - Checkpoint: preview URL.
 - [ ] **Phase 2b – Replay and first algorithms** (needs ≈ 3 normal days of logs; RESEARCH.md):
       `pnpm replay`, metrics report; 3.1 learned run times, 3.2 Kalman, 3.3 conformal ranges, each
       behind a flag. Needs `services/analytics` on the OptiPlex and an R2 token (Q11).
-- [ ] **Phase 3 – National Rail**: OSM track, nr-ingest (Docker), `/ingest/nr` incl. TRUST log
-      rows, rendering. Needs NR credentials. 3.5 NR delay v1 after 4 weeks of TRUST logs.
+- [ ] **Phase 3 – National Rail**: OSM track; NROD (TRUST, SCHEDULE) **and** Rail Data Marketplace
+      (Darwin) in `services/ingest`, fused into one NR engine (SPEC §7.5, Q4); NR log rows;
+      rendering. Needs both registrations. 3.5 NR delay v1 after 4 weeks of logs.
 - [ ] **Phase 4 – Enhancements**: heat layer, station sheet, line filter, About + attributions,
       PWA, share URLs; overlays (SPEC §13): B1 typical loading, B2 live busyness, B3 step-free
       view, B4 Darwin loading, B5 temperatures; 3.4 BOCPD (off by default), 3.6 crowding nowcast.
@@ -55,17 +61,38 @@ proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z9
 | 3.1 / 3.2 / 3.3                    | 2b    | 3 / 4–5 / 2 | B5 temperatures                | 4     | 0.5–1  |
 | 3.4 BOCPD / 3.6 crowding           | 4     | 3–4 / 2     | 3.5 NR delay v1                | 3+    | 3      |
 
-## Next step (after approval)
+## Next step
 
-1. Start the session on the **`hum` cloud environment** (allows `api.tfl.gov.uk`,
-   `push-api.tfl.gov.uk`, `crowding.data.tfl.gov.uk`, `data.london.gov.uk`).
-2. If Daniel has created the R2 bucket and set `TFL_APP_KEY`: Phase 2.1 logging PR first, on its
-   own branch, so data collection starts as early as possible. Otherwise start with Phase 1.
-3. Phase 1: `api-scout` probes one `/Line/{id}/Route/Sequence/all` per mode and rechecks tram
-   arrivals in the daytime (Q6); `build:tfl` → `network.v1.json`; dark static map; screenshot
-   (request `tiles.openfreemap.org` when the first tile load is refused).
+1. Daniel merges PR #1 and starts the interim logger on the OptiPlex (README steps). Then this
+   branch restarts from `main`.
+2. Phase 1: `api-scout` probes one `/Line/{id}/Route/Sequence/all` per mode; `build:tfl` →
+   `network.v1.json` with its `sources` provenance list (SPEC §14.2); official line colours (Q3);
+   dark static map; screenshot (request `tiles.openfreemap.org` when the first tile load is
+   refused). The interim logger's tram rows settle Q6 (live or timetable dots).
+3. Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
+   reach R2.
 
 ## Decisions (one line each, with rationale)
+
+- 2026-12-19 **Checkpoint answers** (SPEC §15): $0 (Q1), names as plain text (Q2), official line
+  colours (Q3), NROD + RDM fused (Q4), tram timetable dots (Q6), 90-day logs (Q7), interim
+  logger (Q8), text-only attribution (Q9), analytics container if free (Q11).
+- 2026-12-19 Q10 (Daniel asked what it meant): NUMBAT loading levels use published train
+  capacities per line, so "very busy" means the same on every line.
+- 2026-12-19 `services/nr-ingest` renamed `services/ingest`: under $0 it also polls TfL and writes
+  the logs. One container, one writer, one R2 token; TfL and NR keys never reach Cloudflare.
+- 2026-12-19 Logs are written on the OptiPlex (spool per tick → finished 5-min file → R2 upload
+  queue), not in the DO: no 10 ms CPU limit, nothing lost on restart, local copy kept 14 days.
+- 2026-12-19 **Clock offset = `receivedAt − Date`** (no `Age`): measured on the first live tick, a
+  CDN hit's `Date` is the serve time; `Date + Age` would have shifted ETAs by ≈ 20 s (SPEC §5.2).
+- 2026-12-19 Interim logger keeps **all** predictions (`rows: "all"`, ≈ 190 MB/day locally): no
+  trip grouping exists yet, and it is a superset of `next3`.
+- 2026-12-19 The interim logger also polls tram arrivals: zero predictions so far, so its rows
+  settle Q6 without a separate probe.
+- 2026-12-19 Ingest runs TypeScript directly on Node 22 (type stripping), no build step;
+  `allowImportingTsExtensions` in its tsconfig. The Docker image has no npm dependencies.
+- 2026-12-19 Phase 6 converters (ROUTING.md §2.1): our own TS readers for NROD JSON and TxC; GPL
+  tools (UK2GTFS, gb-transit) only as external test oracles; transx2gtfs (MIT) as fallback.
 
 - 2026-12-19 TypeScript pinned to **6.0.3**, not 7.x: typescript-eslint 8.76 supports TS < 6.1.
 - 2026-12-19 **Vitest 4.1**, not 5: `@cloudflare/vitest-pool-workers` (DO tests in Phase 2) needs ^4.1.
@@ -103,34 +130,25 @@ proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z9
 - 2026-12-19 Underground air quality skipped: no machine-readable Underground table exists on the
   London Datastore (1,315 datasets searched); the brief said skip if it needs PDF scraping.
 
-## Open questions for Daniel (docs/SPEC.md §15)
+## Open questions
 
-- **Q1** Workers Paid ($5/mo) for the DO (recommended) vs. a $0 design on the home server.
-- **Q2** OK to use line and station names as plain descriptive text (no logos or marks)?
-- **Q3** Own muted line palette instead of the official line colours?
-- **Q4** NROD or Rail Data Marketplace for Network Rail feeds? (Register early: it takes days.)
-- **Q5** Cloud hosts: 4 TfL/London hosts now allowed in `hum`; later `tiles.openfreemap.org`,
-  `overpass-api.de`, the NaPTAN host. The Cloudflare credential lives on the Default environment,
-  so it must be re-added to `hum` before a cloud session can run `wrangler preview`.
-- **Q6** Trams: no tram predictions at all. Timetable "scheduled" dots, or leave trams out of v1?
-- **Q7** R2 bucket `hum-obs` + binding + 130-day lifecycle rule; 120-day (≈ 9.8 GB) or 90-day
-  (≈ 7.2 GB) raw retention?
-- **Q8** Interim logger on the OptiPlex now, to catch the normal weekdays 21–23 Dec?
-- **Q9** Text-only operator attribution on About for Darwin / NR lifts if their licences need it?
-- **Q10** NUMBAT capacity: published rolling-stock capacities, or relative-to-line scale?
-- **Q11** `services/analytics` container on the OptiPlex + R2 token scoped to `hum-obs` (Phase 2b)?
-- Approve C2 (same-Worker web app), C3 and C13 (wire format), C8–C12 (scope additions).
+- Phase 0 questions Q1–Q11 are answered (SPEC §15).
+- ❓ R2 may ask for a payment method on file even within the free tier (nothing is charged at
+  this usage). Daniel decides when creating the bucket.
+- Phase 6 questions R1–R4 (docs/ROUTING.md §7): asked at the Phase 6 go, not before.
 
 ## Needs Daniel (when)
 
-- Now / Phase 2.1: `TFL_APP_KEY` (api-portal.tfl.gov.uk; `wrangler secret put` and
-  `workers/live/.dev.vars`); R2 bucket + binding + lifecycle rule (Q7); Cloudflare credential on
-  the `hum` environment; deploying the logging Worker to production once merged.
-- Phase 2b: `services/analytics` container on the OptiPlex and an R2 API token (Q11).
-- Phase 3: Network Rail registration, 2–3 weekdays of TRUST recording, `INGEST_TOKEN`
-  (`openssl rand -base64 32`, set in both places).
-- Phase 4: Network Rail station-lift API credentials (B3); Darwin registration on Rail Data
-  Marketplace (B4). Both requested when that work starts.
+- **Now (before Mon 21 Dec)**: start the interim logger on the OptiPlex
+  (`services/ingest/README.md`); optionally put `TFL_APP_KEY` in `services/ingest/.env`
+  (api-portal.tfl.gov.uk). Merge PR #1.
+- Phase 2.1: R2 bucket `hum-obs` (free tier), lifecycle rule on `obs/` at 100 days, an R2 API
+  token scoped to that bucket (object read and write) in `services/ingest/.env`.
+- Phase 2.3: `INGEST_TOKEN` (`openssl rand -base64 32`) in `services/ingest/.env` and as a
+  Wrangler secret; the Cloudflare credential on the `hum` cloud environment for previews.
+- Phase 3: **register now for both** NROD and the Rail Data Marketplace (Darwin) (Q4; it takes
+  days); 2–3 weekdays of TRUST recording (`ingest record`) before the NR geo build.
+- Phase 4: Network Rail station-lift API credentials (B3).
 
 ## Verified facts (2026-12-19; sources in the Phase 0 PR description)
 
@@ -153,5 +171,7 @@ proposed changes (SPEC §15) before Phase 1. Branch: `claude/bold-thompson-ve5z9
   platform temperatures probed (SPEC §12).
 - History log size (measured from the capture): every prediction every tick 4.6 GB/month; next 3
   stops per tick + full frame per 5 min ≈ 2.0 GB/month, ≈ 2.4 GB with engine, status and NR rows.
+- ✅ TfL's CDN sets `Date` to the serve time on a hit (offset ≈ 0.1 s while `Age` was 0–42 s).
+  First live logger tick: ≈ 8,000 predictions, 63 KB gzipped per tick; trams still empty.
 - Unverified: Network Rail licence wording; TfL rate limit for a registered key; peak-hour
-  arrivals size; whether TfL's CDN rewrites `Date` on a hit; lift-route data source.
+  arrivals size; lift-route data source; RDM/DTD timetable licence (Phase 6).

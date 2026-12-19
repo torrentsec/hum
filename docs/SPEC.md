@@ -237,12 +237,13 @@ geometry with their reverse. ≈ 1,400 TfL segments; `segIdx` fits in uint16.
 
 **1. Normalise** each prediction:
 `etaAbs = Date.parse(expectedArrival) + offset`, where `offset` converts TfL's
-clock to ours: `offset = receivedAt − (Date + Age·1000)`, clamped to ±120 s and
-taken as the median over the tick's responses (normally ≈ 0). `Age` matters: on a
-CDN hit `Date` is when the origin made the response, up to 60 s earlier.
-❓ Some CDNs rewrite `Date` on a hit; Phase 2 checks this on live headers (if
-`Date ≈ receivedAt` on hits, drop the `Age` term) and records it in the tfl-api
-skill. Do **not** derive skew from `timestamp`: it measures prediction age (✅ 38–58
+clock to ours: `offset = receivedAt − Date`, clamped to ±120 s and taken as the
+median over the tick's responses (normally within ±1 s, the resolution of
+`Date`). ✅ 2026-12-19 07:02 UTC: on a CDN hit, `Date` is the CDN's serve time,
+not the origin's (`receivedAt − Date` ≈ 0.1 s on all five feeds while `Age` was
+0–42 s), so the earlier `Date + Age` formula would have shifted every ETA by the
+median `Age` (≈ 22 s on that tick). `Age` is logged per response as data
+freshness (§14.1), never used for the offset. Do **not** derive skew from `timestamp`: it measures prediction age (✅ 38–58
 s at fetch), not clock error. Drop predictions whose `timestamp` is > 120 s old,
 with `etaAbs − now > 30 min`, an unknown `lineId`, or a `naptanId` not on that line.
 
@@ -817,10 +818,12 @@ One process writes every stream: the TfL and NR loops both live in
 services/ingest, so there is one writer, one spool and one upload path.
 
 **Interim logger (Q8, from 21 Dec 2026).** The first piece of services/ingest:
-it polls the four arrivals feeds and line status and writes the same file format
-with `rows: "all"` (every prediction every tick) and `tt: []`. Files stay on the
-OptiPlex disk until R2 is set up, then upload unchanged. That is ≈ 150 MB/day of
-local disk, which is fine for a few weeks.
+it polls the four arrivals feeds plus trams (to settle §5.6) and line status, and
+writes the same file format with `rows: "all"` (every prediction every tick) and
+`tt: []`. Files stay on the OptiPlex disk until R2 is set up. ✅ Measured on the
+first live ticks (Saturday morning): ≈ 8,000 predictions, 63 KB gzipped per tick,
+so ≈ 180–200 MB/day of local disk; fine for a few weeks. Before upload they are
+downsampled to `next3` if needed (§14.3). Runbook: `services/ingest/README.md`.
 
 ### 14.2 Files
 

@@ -34,6 +34,11 @@ body {
     sans-serif;
 }
 
+/* Empty, it takes no space but stays in the accessibility tree (a live region). */
+#status:empty {
+  padding: 0;
+}
+
 /* MapLibre's attribution control, quiet and dark. */
 .maplibregl-ctrl-bottom-right {
   padding-right: env(safe-area-inset-right, 0px);

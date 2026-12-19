@@ -31,11 +31,15 @@ const ATTRIBUTION = [
   'Hum is an independent project, not affiliated with or endorsed by any transport operator.',
 ];
 
+/** The status line is a live region that is always present, so its new text is announced. */
 function showStatus(text: string): void {
   const el = document.getElementById('status');
-  if (!el) return;
-  el.textContent = text;
-  el.hidden = false;
+  if (el) el.textContent = text;
+}
+
+function failed(error: unknown): void {
+  console.error(error);
+  showStatus('The line map could not be loaded. Try again in a moment.');
 }
 
 async function loadNetwork(): Promise<NetworkFile> {
@@ -50,42 +54,55 @@ async function loadNetwork(): Promise<NetworkFile> {
 
 setWorkerUrl(workerUrl);
 
-const map = new MapLibreMap({
-  container: 'map',
-  style: baseStyle(),
-  bounds: window.innerWidth < window.innerHeight ? INNER : LONDON,
-  fitBoundsOptions: { padding: 12 },
-  // The view lives in the URL (#zoom/lat/lon): a shared link opens on the same place.
-  hash: true,
-  minZoom: 8,
-  maxZoom: 17.5,
-  maxBounds: [
-    [-1.4, 50.9],
-    [1.2, 52.1],
-  ],
-  dragRotate: false,
-  pitchWithRotate: false,
-  touchPitch: false,
-  attributionControl: false,
+// Fetch the network while the map starts; a failure is handled at once, as it may
+// come before the style is ready.
+const network = loadNetwork().catch((error: unknown) => {
+  failed(error);
+  return null;
 });
-map.touchZoomRotate.disableRotation();
-map.keyboard.disableRotation();
-map.addControl(
-  new AttributionControl({ compact: true, customAttribution: ATTRIBUTION }),
-  'bottom-right',
-);
 
-// Lines go on as soon as the style is parsed, not on 'load': if the basemap's
-// tiles can't be reached, the lines still show.
-const network = loadNetwork();
-map.once('style.load', () => {
-  network
-    .then((net) => {
-      addNetworkLayers(map, net);
-      document.documentElement.dataset['network'] = net.hash;
-    })
-    .catch((error: unknown) => {
-      console.error(error);
-      showStatus('The line map could not be loaded. Try again in a moment.');
-    });
-});
+function start(): void {
+  const map = new MapLibreMap({
+    container: 'map',
+    style: baseStyle(),
+    bounds: window.innerWidth < window.innerHeight ? INNER : LONDON,
+    fitBoundsOptions: { padding: 12 },
+    // The view lives in the URL as #map=zoom/lat/lon, leaving room for other
+    // parameters (SPEC §11): a shared link opens on the same place.
+    hash: 'map',
+    minZoom: 8,
+    maxZoom: 17.5,
+    maxBounds: [
+      [-1.4, 50.9],
+      [1.2, 52.1],
+    ],
+    dragRotate: false,
+    pitchWithRotate: false,
+    touchPitch: false,
+    attributionControl: false,
+  });
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
+  // Not `compact`: MapLibre then collapses the credits only on narrow screens.
+  map.addControl(new AttributionControl({ customAttribution: ATTRIBUTION }), 'bottom-right');
+
+  // Lines go on as soon as the style is parsed, not on 'load': if the basemap's
+  // tiles can't be reached, the lines still show.
+  map.once('style.load', () => {
+    network
+      .then((net) => {
+        if (!net) return;
+        addNetworkLayers(map, net);
+        document.documentElement.dataset['network'] = net.hash;
+      })
+      .catch(failed);
+  });
+}
+
+try {
+  start();
+} catch (error) {
+  // MapLibre throws at once when WebGL is unavailable or turned off.
+  console.error(error);
+  showStatus('This map needs WebGL, which this browser has turned off or does not support.');
+}

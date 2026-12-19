@@ -6,6 +6,8 @@ const net: NetworkFile = {
   v: 1,
   hash: 'test',
   sources: [],
+  licence: 'ODbL-1.0',
+  attribution: [],
   lines: [
     { id: 'northern', mode: 'tube', name: 'Northern', colour: '#000000' },
     { id: 'tram', mode: 'tram', name: 'Tram', colour: '#84B817' },

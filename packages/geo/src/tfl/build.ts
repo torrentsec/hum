@@ -28,7 +28,11 @@ import type { RouteSequence, SeqStop } from './route-sequence.ts';
 /** A stop may sit this far from its lineString (SPEC §6.1). */
 export const SNAP_M = 150;
 const SIMPLIFY_M = 3;
-/** A cut that ends further than this from its station is extended to the station point. */
+/**
+ * Every geometry starts and ends exactly on its stations' points, so a train at
+ * fraction 0 or 1 sits on the station dot. A path ending within JOIN_M of a station
+ * has its end moved onto the point; a farther one is extended to it.
+ */
 const JOIN_M = 20;
 /** A cut longer than this multiple of the straight distance (and over 1 km) is reported. */
 const DETOUR_RATIO = 2.5;
@@ -63,9 +67,11 @@ export interface BuildReport {
   straight: { line: string; from: string; to: string; m: number }[];
   /** Cuts much longer than the straight distance. */
   detours: { line: string; from: string; to: string; m: number; straightM: number }[];
-  /** Routes dropped because a stop is in no stop sequence. */
+  /** Routes dropped because a stop is in none of the line's own stop sequences. */
   skippedRoutes: { line: string; name: string; missing: string[] }[];
   uncheckedColours: string[];
+  /** Geometries with no length (both stations on one rounded point). */
+  zeroLength: { line: string; from: string; to: string }[];
 }
 
 export interface TflNetwork {
@@ -84,8 +90,23 @@ interface Poly {
 
 interface Cut {
   path: LonLat[];
-  m: number;
   straight: boolean;
+}
+
+/** Puts the path's ends exactly on the station points a and b (see JOIN_M). */
+function endAtStations(
+  path: readonly LonLat[],
+  a: LonLat,
+  b: LonLat,
+  da: number,
+  db: number,
+): LonLat[] {
+  const out = [...path];
+  if (da > JOIN_M) out.unshift(a);
+  else out[0] = a;
+  if (db > JOIN_M) out.push(b);
+  else out[out.length - 1] = b;
+  return out;
 }
 
 function cutBetween(polys: readonly Poly[], a: LonLat, b: LonLat): Cut {
@@ -105,13 +126,9 @@ function cutBetween(polys: readonly Poly[], a: LonLat, b: LonLat): Cut {
       }
     }
   }
-  if (!best) return { path: [a, b], m: haversine(a, b), straight: true };
-  // Where the station sits off the drawn track, run the cut on to the station
-  // point, so a train's path ends at the station's dot.
+  if (!best) return { path: [a, b], straight: true };
   const path = slice(best.poly.pts, best.poly.cum, best.from, best.to);
-  if (best.da > JOIN_M) path.unshift(a);
-  if (best.db > JOIN_M) path.push(b);
-  return { path, m: pathLength(path), straight: false };
+  return { path: endAtStations(path, a, b, best.da, best.db), straight: false };
 }
 
 function flatten(path: readonly LonLat[]): number[] {
@@ -126,6 +143,20 @@ function flatten(path: readonly LonLat[]): number[] {
   return out;
 }
 
+function flatLength(flat: readonly number[]): number {
+  const pts: LonLat[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) pts.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
+  return pathLength(pts);
+}
+
+/** "New Cross Station ↔ Highbury & Islington" → "New Cross ↔ Highbury & Islington". */
+function routeName(raw: string): string {
+  return cleanName(raw)
+    .split('↔')
+    .map((side) => cleanName(side))
+    .join(' ↔ ');
+}
+
 function reverseFlat(flat: readonly number[]): number[] {
   const out: number[] = [];
   for (let i = flat.length - 2; i >= 0; i -= 2) out.push(flat[i] ?? 0, flat[i + 1] ?? 0);
@@ -135,12 +166,8 @@ function reverseFlat(flat: readonly number[]): number[] {
 const byId = <T extends { id: string }>(a: T, b: T): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** Runs the path on to each station point it ends further than JOIN_M from. */
-function joinStations(cut: TrackCut, a: LonLat, b: LonLat): Cut {
-  const path = [...cut.path];
-  if (cut.snapA > JOIN_M) path.unshift(a);
-  if (cut.snapB > JOIN_M) path.push(b);
-  return { path, m: pathLength(path), straight: false };
+function fromTrack(cut: TrackCut, a: LonLat, b: LonLat): Cut {
+  return { path: endAtStations(cut.path, a, b, cut.snapA, cut.snapB), straight: false };
 }
 
 export function buildTflNetwork(
@@ -154,6 +181,7 @@ export function buildTflNetwork(
     detours: [],
     skippedRoutes: [],
     uncheckedColours: [],
+    zeroLength: [],
   };
 
   // Stations: every stop of every sequence, one per NaPTAN id, sorted by id.
@@ -219,14 +247,16 @@ export function buildTflNetwork(
         const onTrack = options.track?.(line, a, b) ?? null;
         if (onTrack) report.osm++;
         else if (options.track) report.osmMissing.push({ line: line.id, from: fromId, to: toId });
-        const cut = onTrack ? joinStations(onTrack, a, b) : cutBetween(polys, a, b);
-        const m = Math.round(cut.m);
+        const cut = onTrack ? fromTrack(onTrack, a, b) : cutBetween(polys, a, b);
+        // The length of the geometry as stored, so `m` matches the drawn polyline.
+        const flat = flatten(simplify(cut.path, SIMPLIFY_M));
+        const m = Math.round(flatLength(flat));
+        if (m === 0) report.zeroLength.push({ line: line.id, from: fromId, to: toId });
         if (cut.straight) report.straight.push({ line: line.id, from: fromId, to: toId, m });
         const straightM = Math.round(haversine(a, b));
         if (!cut.straight && m > 1000 && m > DETOUR_RATIO * straightM) {
           report.detours.push({ line: line.id, from: fromId, to: toId, m, straightM });
         }
-        const flat = flatten(simplify(cut.path, SIMPLIFY_M));
         const fwdKey = flat.join(',');
         const revKey = reverseFlat(flat).join(',');
         let geom = geomIdx.get(fwdKey);
@@ -273,9 +303,10 @@ export function buildTflNetwork(
       }
     }
 
+    const ownStops = new Set(data.sequences.flatMap((seq) => seq.stops.map((stop) => stop.id)));
     for (const route of data.routes) {
-      const name = cleanName(route.name);
-      const missing = route.naptanIds.filter((id) => !stationIdx.has(id));
+      const name = routeName(route.name);
+      const missing = route.naptanIds.filter((id) => !ownStops.has(id));
       if (missing.length > 0) {
         report.skippedRoutes.push({ line: line.id, name, missing: [...new Set(missing)] });
         continue;

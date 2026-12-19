@@ -9,3 +9,5 @@ export type {
   SourceRef,
 } from './network.ts';
 export type { Mode } from './tfl/lines.ts';
+// The normalisation behind the file's `aliases` keys: readers must use the same one.
+export { normaliseName } from './names.ts';

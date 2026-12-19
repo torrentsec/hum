@@ -58,6 +58,10 @@ export interface NetworkFile {
   /** First 12 hex digits of the sha256 of this file with `hash` empty. */
   hash: string;
   sources: SourceRef[];
+  /** The file's licence (it holds geometry derived from OpenStreetMap; SPEC §9). */
+  licence: 'ODbL-1.0';
+  /** Credits that travel with every copy of the file. */
+  attribution: string[];
   lines: NetLine[];
   stations: NetStation[];
   segments: NetSegment[];

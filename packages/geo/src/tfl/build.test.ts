@@ -77,6 +77,7 @@ describe('buildTflNetwork', () => {
       detours: [],
       skippedRoutes: [],
       uncheckedColours: [],
+      zeroLength: [],
     });
   });
 
@@ -107,6 +108,71 @@ describe('buildTflNetwork', () => {
       }),
     ]);
     expect(net.geoms[0]?.slice(-4)).toEqual([0.01, 51.5, 0.01, 51.5003]);
+  });
+
+  it('moves a path end within 20 m onto the station point', () => {
+    const near = stop('B', 0.01, 51.5001); // ≈ 11 m north of the track
+    const net = buildTflNetwork([
+      input({
+        sequences: [{ direction: 'outbound', serviceType: 'Regular', stops: [A, near] }],
+        routes: [],
+      }),
+    ]);
+    const g = net.geoms[0] ?? [];
+    expect([g[0], g[1], g.at(-2), g.at(-1)]).toEqual([0, 51.5, 0.01, 51.5001]);
+    // m is the stored polyline's own length.
+    expect(g).toEqual([0, 51.5, 0.009, 51.5, 0.01, 51.5001]);
+    const stored = haversine([0, 51.5], [0.009, 51.5]) + haversine([0.009, 51.5], [0.01, 51.5001]);
+    expect(net.segments[0]?.m).toBe(Math.round(stored));
+  });
+
+  it('skips a route that names a stop only another line has', () => {
+    const other: LineInput = {
+      line: { ...LINE, id: 'other' },
+      data: {
+        lineId: 'other',
+        lineStrings: [track],
+        sequences: [{ direction: 'outbound', serviceType: 'Regular', stops: [A, B] }],
+        routes: [{ name: 'A to C', serviceType: 'Regular', naptanIds: ['A', 'B', 'C'] }],
+      },
+    };
+    const net = buildTflNetwork([input({ routes: [] }), other]);
+    expect(net.patterns).toEqual([]);
+    expect(net.report.skippedRoutes).toEqual([{ line: 'other', name: 'A to C', missing: ['C'] }]);
+  });
+
+  it('cleans both ends of a route name', () => {
+    const net = buildTflNetwork([
+      input({
+        routes: [
+          {
+            name: 'A Rail Station &harr; C Underground Station',
+            serviceType: 'Regular',
+            naptanIds: ['A', 'B', 'C'],
+          },
+        ],
+      }),
+    ]);
+    expect(net.patterns[0]?.name).toBe('A ↔ C');
+  });
+
+  it("reuses another line's geometry in reverse and marks the segment rev", () => {
+    const backwards: LineInput = {
+      line: { ...LINE, id: 'backwards' },
+      data: {
+        lineId: 'backwards',
+        lineStrings: [track],
+        sequences: [{ direction: 'inbound', serviceType: 'Regular', stops: [C, B, A] }],
+        routes: [],
+      },
+    };
+    const net = buildTflNetwork([input({ routes: [] }), backwards]);
+    const bc = net.segments.find((s) => s.line === 0 && s.from === 1 && s.to === 2);
+    const cb = net.segments.find((s) => s.line === 1 && s.from === 2 && s.to === 1);
+    expect(bc?.rev).toBe(false);
+    expect(cb?.geom).toBe(bc?.geom);
+    expect(cb?.rev).toBe(true);
+    expect(net.geoms).toHaveLength(2);
   });
 
   it('skips a route that names a stop no sequence has', () => {

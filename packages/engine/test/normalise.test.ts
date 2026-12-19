@@ -62,6 +62,8 @@ describe('normalise', () => {
         arrival({ naptanId: 'X' }), // on another line
         arrival({ timestamp: '2026-12-19T11:58:00Z' }), // 150 s old
         arrival({ expectedArrival: '2026-12-19T12:31:00Z' }), // 30.5 min ahead
+        arrival({ expectedArrival: '2026-12-19T11:58:00Z' }), // due 150 s ago: passed
+        arrival({ expectedArrival: '2026-12-19T11:59:00Z' }), // due 90 s ago: kept
         arrival({ destinationNaptanId: 'Y', direction: 'sideways', currentLocation: 'At B' }),
       ],
       0,
@@ -69,9 +71,9 @@ describe('normalise', () => {
       net,
       dropped,
     );
-    expect(dropped).toEqual({ garbage: 4, line: 1, station: 1, stale: 1, far: 1 });
-    expect(ps).toHaveLength(1);
-    expect(ps[0]).toMatchObject({ dest: null, direction: null, loc: 'At B' });
+    expect(dropped).toEqual({ garbage: 4, line: 1, station: 1, stale: 1, far: 1, past: 1 });
+    expect(ps).toHaveLength(2);
+    expect(ps[1]).toMatchObject({ dest: null, direction: null, loc: 'At B' });
     expect(normalise({ not: 'an array' }, 0, NOW, net, dropped)).toEqual([]);
   });
 
@@ -102,7 +104,7 @@ describe('normalise on a recorded whole-London tick', () => {
     // the misses are the Elizabeth line's second stop ids at Whitechapel, Farringdon
     // and Abbey Wood (each prediction is listed under both ids) and trains reported
     // at stations off their line (H&C on Circle tracks during works).
-    expect(ps.length / (total - dropped.far)).toBeGreaterThan(0.95);
+    expect(ps.length / (total - dropped.far - dropped.past)).toBeGreaterThan(0.95);
     expect(dropped.garbage).toBe(0);
     expect(dropped.stale).toBe(0);
   });

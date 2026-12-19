@@ -39,13 +39,28 @@ export interface Dropped {
   stale: number;
   /** Expected more than 30 min ahead. */
   far: number;
+  /** Expected more than 120 s ago: a station already passed, still listed. */
+  past: number;
 }
 
-export const emptyDropped = (): Dropped => ({ garbage: 0, line: 0, station: 0, stale: 0, far: 0 });
+export const emptyDropped = (): Dropped => ({
+  garbage: 0,
+  line: 0,
+  station: 0,
+  stale: 0,
+  far: 0,
+  past: 0,
+});
 
 const MAX_OFFSET_MS = 120_000;
 const MAX_AGE_MS = 120_000;
 const MAX_AHEAD_MS = 30 * 60_000;
+/**
+ * Overground and Elizabeth line predictions stay listed for minutes after the
+ * train has passed (ETAs down to −8 min, 2026-12-19), which would put the train
+ * back at a station it has left. A due train is held at the platform anyway.
+ */
+const MAX_PAST_MS = 120_000;
 
 /**
  * Our clock minus TfL's: the median of `receivedAt − Date` over the tick's
@@ -112,6 +127,10 @@ export function normalise(
     const eta = expected + offsetMs;
     if (eta - now > MAX_AHEAD_MS) {
       dropped.far++;
+      continue;
+    }
+    if (now - eta > MAX_PAST_MS) {
+      dropped.past++;
       continue;
     }
     const vehicle = text(r, 'vehicleId');

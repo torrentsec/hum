@@ -70,6 +70,28 @@ export function loadNetwork(file: NetworkFile): Network {
   };
 }
 
+/**
+ * Same stop: the same station, or stations sharing a hub that the feed lists
+ * one train under twice (Liverpool Street 910GLIVST and 910GLIVSTLL).
+ */
+export function sameStop(net: Network, a: number, b: number): boolean {
+  if (a === b) return true;
+  const parent = net.stations[a]?.parent;
+  return parent !== undefined && parent === net.stations[b]?.parent;
+}
+
+/**
+ * Whether a line's feed names journeys rather than trains (2026-12-19): the
+ * Overground and Elizabeth line give each journey its own "vehicle" id, list
+ * its origin at a placeholder ETA ≈ 50 s past however far off it leaves, and
+ * keep listing stations a train has left. Elsewhere a due listing is a train
+ * at the platform.
+ */
+export function journeyIds(net: Network, line: number): boolean {
+  const mode = net.lines[line]?.mode;
+  return mode === 'overground' || mode === 'elizabeth-line';
+}
+
 /** The directed segment from → to on a line, if the network has one. */
 export function segmentOf(
   net: Network,

@@ -1,0 +1,7 @@
+# Only package.json and src/ are copied into the image; keep everything else out
+# of the build context, above all the env file and the log data.
+.env
+.env.*
+data/
+node_modules/
+**/*.test.ts

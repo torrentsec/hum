@@ -40,3 +40,6 @@ apps/web/perf/
 
 # Replay reports (Phase 2b)
 reports/
+
+# Home-server log data (services/ingest)
+services/ingest/data/

@@ -14,3 +14,7 @@ Its `sources` field records the date and a hash of each input.
 Powered by TfL Open Data. Its station indexes refer to the `network.v1.json` build named
 in its `net` field; `date` and `ver` record when the timetables were fetched and a hash
 of them.
+
+`headways.v1.json` is built by `packages/geo` (`build:headways`) from the tube and DLR
+timetables: Powered by TfL Open Data. Timetabled trains per hour on each directed segment
+of the `network.v1.json` build named in its `net` field, for the gap heat.

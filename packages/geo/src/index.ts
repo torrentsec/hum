@@ -10,5 +10,6 @@ export type {
 } from './network.ts';
 export type { Mode } from './tfl/lines.ts';
 export type { DayType, TramFile } from './tfl/tram.ts';
+export type { HeadwayDay, HeadwayDayData, HeadwayFile } from './tfl/headways.ts';
 // The normalisation behind the file's `aliases` keys: readers must use the same one.
 export { normaliseName } from './names.ts';

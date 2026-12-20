@@ -11,6 +11,7 @@
     "*/*/vitest.config.ts",
     "tools/**/*.ts",
     ".claude/hooks/*.mjs",
-    ".claude/hooks/lib/*.mjs"
+    ".claude/hooks/lib/*.mjs",
+    "tools/*.mjs"
   ]
 }

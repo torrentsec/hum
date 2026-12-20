@@ -4,7 +4,7 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
+**Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production** (Worker `hum-live`, `https://hum-673.pages.dev`): see the deploy line below; trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it. **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
 in PR #3. Worker Preview `phase-1` of `hum-live` is live on workers.dev (static map only, assets
 embedded as a stopgap; see decisions). Phase 0 and the interim logger were merged in
@@ -256,6 +256,16 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   get B2c (gap-adjusted typical through the capacity-capped queue), and say so (review S14).
 - 2026-12-20 Nowcast results ride ingest's push (`overlays.nowcast`) instead of a second POST to
   the Worker: no second secret, no extra Worker requests (MODELS D5).
+- 2026-12-20 Claude may deploy production, for this app only (Worker `hum-live`, Pages `hum`),
+  through two pinned commands after `pnpm check` (Daniel asked; he is not technical and wanted
+  it published). The guard blocks every other app, extra arguments and secret writes.
+- 2026-12-20 The production website ships as one `_worker.js` with the files embedded
+  (`tools/publish-web.mjs`): the session proxy breaks Pages' asset upload. Cost: page requests
+  count against the shared free 100k/day; the fix is Cloudflare's Git integration (Daniel).
+- 2026-12-20 Ingest stays on the OptiPlex (Daniel asked if Cloudflare could do it free): one
+  whole-London tick needs ≈ 10× the free plan's 10 ms CPU, and the NR feeds need an always-on
+  connection. Per-line ticks might squeeze under 10 ms but would use most of the free quota
+  with no margin; the $5 Workers Paid plan is the only no-OptiPlex route (his call).
 
 ## Open questions
 
@@ -276,9 +286,13 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - **Now**: replace the Cloudflare token on the `hum` environment with a custom one (Account ·
   Workers Scripts · Edit, his account only, with an expiry) and revoke the current one: probed
   2026-12-19, it can also read KV, R2, Pages, Queues, Builds, zones, members, Access and tunnels.
-- **When he wants it live**: production deploy of the static map, from his machine:
-  `pnpm --filter @hum/web build && pnpm --filter @hum/live exec wrangler deploy`. Say whether the
-  `hum` Worker he made in the dashboard (15:44, Hello World, workers.dev off) is meant for Hum.
+- **Production data**: set `INGEST_TOKEN` on the production Worker `hum-live` (dashboard:
+  Workers → hum-live → Settings → Variables and Secrets) and the same value plus
+  `INGEST_URL=https://hum-live.<subdomain>.workers.dev/ingest` in `services/ingest/.env` on
+  the OptiPlex, then restart ingest. Until then production shows the map without trains.
+- Optional: connect the repo to Cloudflare's Git integration so Pages serves static files
+  without counting Worker requests (deploy skill). Say whether the `hum` Worker he made in the
+  dashboard (15:44, Hello World, workers.dev off) is meant for Hum; Claude leaves it alone.
 - **Phase 2 checkpoint**: an `INGEST_TOKEN` (`openssl rand -hex 32`; the Worker refuses
   anything under 32 characters) set on the Preview with
   `pnpm --filter @hum/live exec wrangler preview secret put INGEST_TOKEN --name phase-2`, and in

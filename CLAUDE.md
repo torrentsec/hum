@@ -13,6 +13,8 @@ pnpm typecheck | pnpm lint | pnpm test | pnpm format
 pnpm --filter @hum/<pkg> test         # pkgs: engine geo web live ingest sim
 pnpm --filter @hum/live dev           # wrangler dev; needs workers/live/.dev.vars (Daniel creates it)
 pnpm --filter @hum/live deploy:dry    # bundle check, no deploy
+pnpm --filter @hum/live deploy:prod   # production Worker hum-live (deploy skill)
+pnpm --filter @hum/web publish:prod   # production web app on Pages project hum (deploy skill)
 ```
 
 ## Layout
@@ -51,7 +53,11 @@ tools/              tests for repo tooling (the Claude hooks)
   secrets and `services/ingest/.env`. Never read, print, log or commit them. Ask Daniel to set them.
 - **Git**: commits by torrentsec. NO AI attribution anywhere: no Co-Authored-By trailers, no
   "Generated with" lines in commits or PR bodies (`attribution` is off in .claude/settings.json).
-- No force pushes. No production deploys: previews only (deploy skill). Daniel deploys production.
+- No force pushes. **Production deploys: this app only** (Worker `hum-live`, Pages project `hum`),
+  only with `pnpm --filter @hum/live deploy:prod` and `pnpm --filter @hum/web publish:prod`, after
+  `pnpm check` and from a committed tree (Daniel, 2026-12-20). Never deploy, change or delete any
+  other Cloudflare app. Secrets, rollbacks, custom domains and project settings stay Daniel's
+  (deploy skill).
 - **Cost**: Cloudflare **free tier only**, plus the home server (Daniel's decision). Upstream calls
   per interval are constant whatever the user count; clients never call TfL or Network Rail.
   Never create a paid resource.

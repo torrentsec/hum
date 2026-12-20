@@ -243,12 +243,30 @@ export function buildHeadways(
       if (Number.isFinite(f)) span.push(s, Math.round(f), Math.round(last[s] ?? f));
     }
     report.segments[day] = span.length / 3;
-    days[day] = { tph: Buffer.from(tph).toString('base64'), span };
+    days[day] = { tph: toBase64(tph), span };
   }
   report.unknownDays = [...unknownDays].sort();
   report.unknownStops = [...unknownStops].sort();
   report.noPath = [...noPath].sort();
   return { days, report };
+}
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Bytes → standard base64. Plain code, so readers of this module's types need no Node globals. */
+export function toBase64(data: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < data.length; i += 3) {
+    const a = data[i] ?? 0;
+    const b = data[i + 1] ?? 0;
+    const c = data[i + 2] ?? 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += B64[(n >> 18) & 63] ?? '';
+    out += B64[(n >> 12) & 63] ?? '';
+    out += i + 1 < data.length ? (B64[(n >> 6) & 63] ?? '') : '=';
+    out += i + 2 < data.length ? (B64[n & 63] ?? '') : '=';
+  }
+  return out;
 }
 
 /**

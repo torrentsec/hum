@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildHeadways, dayTypesOf, type HeadwayDayData, type HeadwayNet } from './headways.ts';
+import {
+  buildHeadways,
+  dayTypesOf,
+  toBase64,
+  type HeadwayDayData,
+  type HeadwayNet,
+} from './headways.ts';
 
 // One line A–B–C–D both ways, 60 s a segment: 0 A>B, 1 B>C, 2 C>D, 3 D>C, 4 C>B, 5 B>A.
 const ids = ['A', 'B', 'C', 'D'];
@@ -52,6 +58,15 @@ const span = (d: HeadwayDayData, seg: number) => {
     if (d.span[i] === seg) return [d.span[i + 1], d.span[i + 2]];
   return null;
 };
+
+describe('toBase64', () => {
+  it('matches the standard encoding at every padding length', () => {
+    for (const raw of [[], [0], [0, 255], [1, 2, 3], [250, 251, 252, 253, 254, 255, 7]]) {
+      const u = Uint8Array.from(raw);
+      expect(toBase64(u)).toBe(Buffer.from(u).toString('base64'));
+    }
+  });
+});
 
 describe('dayTypesOf', () => {
   it('reads the schedule names TfL uses', () => {

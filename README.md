@@ -27,7 +27,10 @@ transport operator.
   whose timetables are published. It can be turned off under Lines.
 - **Station times**: zoom in and tap a station for its next trains, per line and
   platform, from the same live predictions (no extra request to the data
-  provider). Tram stops list the next trams from the timetable.
+  provider). Tram stops list the next trams from the timetable. Tube and
+  Elizabeth line stations also say how busy they are now and how busy they
+  usually are at that time (an estimate about ten minutes old, checked every
+  five minutes for all of them at once, not per visitor).
 - **About**: what the map shows, and the data credits.
 - **Installable**: add it to a phone's home screen or a desktop as an app.
 - Quiet status lines when it matters: the feed is paused, nothing is running

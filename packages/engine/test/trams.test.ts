@@ -115,6 +115,13 @@ describe('tramsAt', () => {
     ]);
     expect(tramsAt(tt, segments, 2, at('05:55:00'))).toEqual([]);
   });
+
+  it("lists the night's last trams after midnight, from the day before's timetable", () => {
+    // Sunday's service runs on past midnight: a journey at 24:10 is Monday 00:10.
+    const late: TramTimetable = { ...tt, days: { ...tt.days, sunday: [1450, 0] } };
+    expect(tramsAt(late, segments, 1, at('00:05:00'))).toEqual([{ dest: 2, at: at('00:12:00') }]);
+    expect(tramsAt(late, segments, 1, at('00:13:00'))).toEqual([]);
+  });
 });
 
 describe('scheduledTrams on the real timetable', () => {

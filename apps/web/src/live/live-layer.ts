@@ -39,6 +39,14 @@ export interface LiveOptions {
   onHeat?: (heat: Heat) => void;
   /** The tram timetable, once loaded: the station sheet lists scheduled trams from it (§11). */
   onTrams?: (tt: TramTimetable) => void;
+  /** A station's next trains arrived on the socket (§11), unchecked. */
+  onStation?: (board: unknown) => void;
+}
+
+export interface LiveHandle {
+  stop: () => void;
+  /** Asks for a station's next trains on the live socket; false when it is not open. */
+  askStation: (id: string) => boolean;
 }
 
 export interface Paint {
@@ -69,8 +77,8 @@ export function paintDots(frame: Frame, p: Paint, colours: Uint8Array, halos: Ui
   }
 }
 
-/** Starts the feed and the render loop; returns a stop function. */
-export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptions): () => void {
+/** Starts the feed and the render loop. */
+export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptions): LiveHandle {
   const tracks = new Tracks(net);
   const store = new TrainStore(tracks);
   const palette = net.lines.map((l) => rgb(glowColour(l.colour)));
@@ -112,6 +120,10 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
       showStatus();
     },
     onEvent: (event) => {
+      if (event.type === 'station') {
+        options.onStation?.(event.board);
+        return;
+      }
       const now = Date.now();
       if (event.sent !== null) {
         const sample = event.sent - now;
@@ -208,12 +220,15 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
   };
   raf = requestAnimationFrame(draw);
 
-  return () => {
-    life.stopped = true;
-    cancelAnimationFrame(raf);
-    clearInterval(statusTimer);
-    if (tramTimer !== null) clearInterval(tramTimer);
-    feed.stop();
-    map.removeControl(overlay);
+  return {
+    stop: () => {
+      life.stopped = true;
+      cancelAnimationFrame(raf);
+      clearInterval(statusTimer);
+      if (tramTimer !== null) clearInterval(tramTimer);
+      feed.stop();
+      map.removeControl(overlay);
+    },
+    askStation: (id) => feed.askStation(id),
   };
 }

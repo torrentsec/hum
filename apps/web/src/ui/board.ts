@@ -121,3 +121,36 @@ export function asOf(board: Board | null): number | null {
   if (!board || board.trains.length === 0) return null;
   return Math.min(...board.trains.map((t) => t.at));
 }
+
+export interface NoteState {
+  /** The station has lines with live times (any line but trams). */
+  live: boolean;
+  /** It has trams. */
+  tram: boolean;
+  /** The tram timetable has loaded. */
+  timetable: boolean;
+  /** Scheduled trams are listed. */
+  trams: boolean;
+  /** The last request for live times failed. */
+  failed: boolean;
+  board: Board | null;
+}
+
+/** The line under the sheet's times: where they come from, or why there are none. */
+export function stationNote(s: NoteState, clock: (ms: number) => string): string {
+  const parts: string[] = [];
+  if (s.live) {
+    const at = asOf(s.board);
+    if (s.failed) parts.push('Live times are unavailable right now.');
+    else if (!s.board) parts.push('Loading live times…');
+    else if (!s.board.live) parts.push('No live times for this station right now.');
+    else if (at === null) parts.push('No trains listed right now.');
+    else parts.push(`Live predictions as of ${clock(at)}.`);
+  }
+  if (s.tram) {
+    if (!s.timetable) parts.push('Loading the tram timetable…');
+    else if (s.trams) parts.push('Trams are from the timetable.');
+    else parts.push('No trams due in the next 30 minutes.');
+  }
+  return parts.join(' ');
+}

@@ -244,6 +244,12 @@ describe('feed', () => {
     expect(gap?.resync).toBe(true);
     expect(readFrame('pong', 1)).toBeNull();
     expect(readFrame('{"type":"other"}', 1)).toBeNull();
+    const station = readFrame('{"type":"station","id":"S0","now":5,"live":false,"trains":[]}', 1);
+    expect(station).toMatchObject({
+      seq: null,
+      resync: false,
+      event: { type: 'station', sent: null },
+    });
   });
 
   it('builds the live URLs', () => {

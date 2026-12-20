@@ -1,6 +1,15 @@
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
-import { asOf, boardGroups, readBoard, UNKNOWN_DEST, whenText, type Board } from './board.ts';
+import {
+  asOf,
+  boardGroups,
+  readBoard,
+  stationNote,
+  UNKNOWN_DEST,
+  whenText,
+  type Board,
+  type NoteState,
+} from './board.ts';
 
 // A made-up station on three lines (tram listed first, to check the order).
 const net = {
@@ -92,5 +101,51 @@ describe('boardGroups', () => {
     expect(asOf(board)).toBe(NOW - 15_000);
     expect(asOf({ ...board, trains: [] })).toBeNull();
     expect(asOf(null)).toBeNull();
+  });
+});
+
+describe('stationNote', () => {
+  const clock = (ms: number) => `@${String(ms - NOW)}`;
+  const live: Board = {
+    id: 'S0',
+    now: NOW,
+    live: true,
+    trains: [train('victoria', null, null, 2)],
+  };
+  const base: NoteState = {
+    live: true,
+    tram: false,
+    timetable: false,
+    trams: false,
+    failed: false,
+    board: null,
+  };
+
+  it('says where live times stand', () => {
+    expect(stationNote(base, clock)).toBe('Loading live times…');
+    expect(stationNote({ ...base, board: live }, clock)).toBe('Live predictions as of @-15000.');
+    expect(stationNote({ ...base, board: { ...live, trains: [] } }, clock)).toBe(
+      'No trains listed right now.',
+    );
+    expect(stationNote({ ...base, board: { ...live, live: false, trains: [] } }, clock)).toBe(
+      'No live times for this station right now.',
+    );
+    expect(stationNote({ ...base, board: live, failed: true }, clock)).toBe(
+      'Live times are unavailable right now.',
+    );
+  });
+
+  it('speaks for the timetable at a tram stop, before and after it loads', () => {
+    const tram: NoteState = { ...base, live: false, tram: true };
+    expect(stationNote(tram, clock)).toBe('Loading the tram timetable…');
+    expect(stationNote({ ...tram, timetable: true }, clock)).toBe(
+      'No trams due in the next 30 minutes.',
+    );
+    expect(stationNote({ ...tram, timetable: true, trams: true }, clock)).toBe(
+      'Trams are from the timetable.',
+    );
+    expect(
+      stationNote({ ...base, tram: true, timetable: true, trams: true, board: live }, clock),
+    ).toBe('Live predictions as of @-15000. Trams are from the timetable.');
   });
 });

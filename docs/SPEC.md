@@ -107,15 +107,15 @@ live train (§4.3). The interim logger (Q8) is the first piece of `services/inge
 
 ### 4.1 Routes (Worker)
 
-| Route                   | Handler | Notes                                                                                                         |
-| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
-| `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                                               |
-| `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                     |
-| `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below |
-| `GET /station/:naptan`  | DO      | next trains at one station from the DO's latest predictions (§11, station sheet); never an upstream call      |
-| `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call        |
-| `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)  |
-| everything else         | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time       |
+| Route                   | Handler | Notes                                                                                                                        |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                                                              |
+| `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                                    |
+| `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below                |
+| `GET /station/:naptan`  | DO      | next trains at one station from the DO's latest predictions (§11, station sheet; also on the socket); never an upstream call |
+| `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call                       |
+| `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)                 |
+| everything else         | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time                      |
 
 Browser origins are limited by the `ORIGINS` var (exact origins or `https://*.<host>`
 for one leading label): the WebSocket upgrade from any other origin gets 403, and
@@ -208,7 +208,10 @@ meta(key TEXT PRIMARY KEY, value TEXT)  -- last push, ingest health
 - `{"type":"delta","v":1,"sent":<ms>,"seq":n,"ts":…,"t":[…],"gone":[…],"heat":[…]}` per push.
 - `sent` is the DO's send time (epoch ms); clients sync their clock on it, never
   on `ts` (which can be older).
-- Client → server: `{"type":"resync"}` only (on a `seq` gap). Pings use
+- Client → server: `{"type":"resync"}` (on a `seq` gap, at most every 5 s per
+  socket) and `{"type":"station","id":"<NaPTAN>"}` (the station sheet, §11, at
+  most once a second per socket), answered on that socket only with
+  `{"type":"station", …board}`. Anything else is ignored. Pings use
   `setWebSocketAutoResponse` so they never wake the DO.
 
 If `net` differs from the client's cached network, the client refetches
@@ -1127,16 +1130,25 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     "Check front of train". Tram stops list the next **scheduled** trams from
     `trams.v1.json`, labelled "Scheduled" (§5.6), with no request. Crowding (B2,
     §13.2) joins the same sheet later. The open station is not in the share link.
-    - **Data**: `GET /station/:naptan` → the DO. In poll mode (§4.4) the poller
+    - **Data**: the DO's board for the station, asked for on the live socket
+      (`{"type":"station","id"}`, §4.1), or with `GET /station/:naptan` when
+      the socket is down or has not answered in 5 s. On the socket an open
+      sheet costs no Worker request, and incoming messages count 1/20 of a DO
+      request, so a sheet open for an hour costs ≈ 6 of the free plan's
+      100 k a day instead of 120. In poll mode (§4.4) the poller
       keeps each line's latest normalised predictions (replaced at each answer,
       kept through a failure; ≈ 10 k objects in all), so the board is a filter
       over the station's lines: `{ id, now, live, trains: [{ line, platform,
 dest, eta, at }] }`, `eta` and `at` (the data's receive time) in epoch ms,
-      sorted by `eta`, at most 4 per line and platform, nothing more than 30 s
-      past. `live: false` when the DO has no predictions (push mode, or just
-      started). No upstream call, so the request count to TfL stays constant;
-      the client asks again every 30 s while the sheet is open and the tab
-      visible. CORS as `/snapshot`. Unknown id: 404.
+      sorted by `eta`, one entry per train (its soonest, matched by vehicle
+      id; DLR trains carry none), at most 4 per line and platform, nothing
+      more than 30 s past. A line whose predictions are over 3 min old (six
+      failed windows) is left out. `live: false` when no line has recent
+      predictions (push mode, just started, or failing). No upstream call, so
+      the request count to TfL stays constant; the client asks again every
+      30 s while the sheet is open and the tab visible. CORS as `/snapshot`.
+      A path that is not `/station/` and 4–20 letters or digits: 404 from the
+      Worker; an id not on the network: 404 from the DO.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

@@ -1,17 +1,20 @@
 // The station sheet (docs/SPEC.md §11): tap or click a station dot for its next
 // trains. A non-modal `<dialog>` (markup in index.html), so the map stays
-// usable; live times from `GET /station/:naptan` every 30 s while it is open
-// and the tab visible, trams from the timetable already loaded.
+// usable. Live times every 30 s while it is open and the tab visible, asked for
+// on the live socket (`GET /station/:naptan` when the socket is down or does
+// not answer); trams from the timetable already loaded.
 
 import { tramsAt, type TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
-import { asOf, boardGroups, readBoard, type Board, type BoardGroup } from './board.ts';
+import { boardGroups, readBoard, stationNote, type Board, type BoardGroup } from './board.ts';
 
 /** A tap this close to a station dot (px) picks it. */
 const HIT_PX = 12;
 const REFRESH_MS = 30_000;
 const TICK_MS = 15_000;
+/** No answer on the socket this soon: ask over HTTP instead. */
+const SOCKET_WAIT_MS = 5_000;
 
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London',
@@ -65,13 +68,29 @@ export interface StationOptions {
   base: string;
   /** The tram timetable, once loaded (null before, or when unavailable). */
   trams: () => TramTimetable | null;
+  /** Asks the live socket for a station's next trains; false when it is not open. */
+  ask: (id: string) => boolean;
+}
+
+export interface StationSheet {
+  /** A station's next trains that arrived on the live socket, unchecked. */
+  received: (body: unknown) => void;
+}
+
+/** True when a popover (the Lines panel) is open: Escape is its to handle. */
+function popoverOpen(): boolean {
+  try {
+    return document.querySelector(':popover-open') !== null;
+  } catch {
+    return false; // a browser without popovers
+  }
 }
 
 export function startStationSheet(
   map: MapLibreMap,
   net: NetworkFile,
   options: StationOptions,
-): void {
+): StationSheet {
   const dialog = byId('station', HTMLDialogElement);
   const title = byId('station-title', HTMLHeadingElement);
   const linesList = byId('station-lines', HTMLUListElement);
@@ -84,73 +103,91 @@ export function startStationSheet(
   let board: Board | null = null;
   let offset = 0; // server clock − client clock, from the last board
   let failed = false;
-  let fetchedAt = 0;
+  let askedAt = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
   let abort: AbortController | null = null;
 
   const liveLines = (): boolean => (net.stations[station]?.lines ?? []).some((l) => l !== tram);
+  const openId = (): string | undefined => net.stations[station]?.id;
 
   const render = (): void => {
     const now = Date.now();
     const tt = options.trams();
-    const calls =
-      tt && net.stations[station]?.lines.includes(tram)
-        ? tramsAt(tt, net.segments, station, now)
-        : null;
+    const hasTram = net.stations[station]?.lines.includes(tram) ?? false;
+    const calls = tt && hasTram ? tramsAt(tt, net.segments, station, now) : null;
     // Live times are on the server's clock; the timetable's on ours.
     const groups = boardGroups(net, station, board, null, now + offset).concat(
       boardGroups(net, station, null, calls, now).filter((g) => g.scheduled),
     );
     boardEl.replaceChildren(...groups.map(renderGroup));
-    const parts: string[] = [];
-    const at = asOf(board);
-    if (liveLines()) {
-      if (failed) parts.push('Live times are unavailable right now.');
-      else if (!board && fetchedAt === 0) parts.push('Loading live times…');
-      else if (!board?.live) parts.push('No live times for this station right now.');
-      else if (at === null) parts.push('No trains due in the next 30 minutes.');
-      else parts.push(`Live predictions as of ${clock.format(at)}.`);
-    }
-    if (groups.some((g) => g.scheduled)) parts.push('Trams are from the timetable.');
-    else if (calls) parts.push('No trams due in the next 30 minutes.');
-    note.textContent = parts.join(' ');
+    note.textContent = stationNote(
+      {
+        live: liveLines(),
+        tram: hasTram,
+        timetable: tt !== null,
+        trams: groups.some((g) => g.scheduled),
+        failed,
+        board,
+      },
+      (ms) => clock.format(ms),
+    );
   };
 
-  const load = async (): Promise<void> => {
-    if (!liveLines()) return;
+  /** A board for the open station (null: the request failed). */
+  const accept = (next: Board | null): void => {
+    clearTimeout(waiting);
+    failed = next === null;
+    if (next) {
+      board = next;
+      offset = next.now - Date.now();
+    }
+    render();
+  };
+
+  const fetchBoard = async (id: string): Promise<void> => {
     abort?.abort();
     const ctrl = new AbortController();
     abort = ctrl;
-    const id = net.stations[station]?.id ?? '';
-    fetchedAt = Date.now();
     try {
       const res = await fetch(`${options.base}/station/${encodeURIComponent(id)}`, {
         signal: ctrl.signal,
       });
       const next = res.ok ? readBoard(await res.json()) : null;
-      if (ctrl.signal.aborted) return;
-      failed = next === null;
-      if (next && next.id === id) {
-        board = next;
-        offset = next.now - Date.now();
-      }
+      if (ctrl.signal.aborted || openId() !== id || (next && next.id !== id)) return;
+      accept(next);
     } catch (error) {
       if (ctrl.signal.aborted) return;
       console.warn('station: live times unavailable', error);
       failed = true;
+      render();
     }
-    render();
+  };
+
+  /** Asks for the open station's live times; a tram stop only needs drawing again. */
+  const load = (): void => {
+    const id = openId();
+    if (!liveLines() || id === undefined) {
+      render();
+      return;
+    }
+    askedAt = Date.now();
+    clearTimeout(waiting);
+    if (options.ask(id)) {
+      waiting = setTimeout(() => void fetchBoard(id), SOCKET_WAIT_MS);
+    } else void fetchBoard(id);
   };
 
   const tick = (): void => {
     if (document.hidden) return;
-    if (Date.now() - fetchedAt >= REFRESH_MS) void load();
+    if (Date.now() - askedAt >= REFRESH_MS) load();
     else render();
   };
 
   const close = (): void => {
     if (timer !== null) clearInterval(timer);
     timer = null;
+    clearTimeout(waiting);
     abort?.abort();
     station = -1;
     if (dialog.open) dialog.close();
@@ -162,7 +199,9 @@ export function startStationSheet(
     station = i;
     board = null;
     failed = false;
-    fetchedAt = 0;
+    askedAt = 0;
+    clearTimeout(waiting);
+    abort?.abort();
     title.textContent = st.name;
     linesList.replaceChildren(
       ...[...st.lines]
@@ -177,7 +216,7 @@ export function startStationSheet(
     render();
     if (!dialog.open) dialog.show();
     reveal(st.lon, st.lat);
-    void load();
+    load();
     if (timer === null) timer = setInterval(tick, TICK_MS);
   };
 
@@ -208,8 +247,9 @@ export function startStationSheet(
     if (station >= 0) close();
   });
   document.addEventListener('keydown', (e) => {
-    // A modal (About) on top handles its own Escape.
-    if (e.key !== 'Escape' || !dialog.open || document.querySelector('dialog:modal')) return;
+    // A modal (About) or a popover (Lines) on top handles its own Escape.
+    if (e.key !== 'Escape' || !dialog.open) return;
+    if (document.querySelector('dialog:modal') || popoverOpen()) return;
     close();
   });
   document.addEventListener('visibilitychange', () => {
@@ -247,4 +287,13 @@ export function startStationSheet(
   map.on('mouseleave', 'station', () => {
     map.getCanvas().style.cursor = '';
   });
+
+  return {
+    received: (body) => {
+      const next = station < 0 ? null : readBoard(body);
+      if (!next || next.id !== openId()) return; // late, for a station since closed
+      abort?.abort(); // an HTTP request in flight is not needed now
+      accept(next);
+    },
+  };
 }

@@ -11,8 +11,11 @@ Previews Base, 2026-12-20): every line answers, 0 retries, ≈ 360 trains, ≈ 5
 window; web preview `https://cf-poll.hum-673.pages.dev` shows them (screenshot checked). PR #9
 merged 07:46. After it: a step log per alarm, costs fitted on Cloudflare's own CPU times (tube
 8.6 µs a prediction, ≈ 1.4× this container), ceiling 4 ms, and a line killed for CPU sits out its
-window so the loop cannot die. CPU p50 3 ms, p90 6 ms, p99 15 ms; 2 % of alarms over 10 ms (the
-Northern line alone, GC spikes), none killed. Production unchanged.
+window so the loop cannot die. PR #10 merged 09:06. Then **heavy lines run in parts** (fetch,
+parse and normalise | trips and update, over consecutive alarms; three parts above twice the
+ceiling): CPU p50 3 ms, p90 5 ms, p99 7 ms (was 15), 0.5 % of alarms over 10 ms (was 2 %), none
+killed, ≈ 21 alarms a window (Preview `cf-poll` recreated 09:30, ≈ 500 trains). Production
+unchanged.
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -113,9 +116,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 ## Next step
 
-0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: k slices,
-   kills, `poll.window` errors). If kills appear on the Northern line, split a heavy line over
-   two alarms (parse + normalise, then trips + update). To restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
+0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: alarms a
+   window, kills, `poll.window` errors and `split`). Heavy lines already run in parts; if the
+   Elizabeth line's first part (its 1.2 MB parse) gets killed at a peak, nothing more can be
+   split there: it sits out that window. To restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
    base secrets reach new Previews only, and an updated Preview's busy DO kept running the old
    code), watch `/health` (`poll.window`: errors, hits, coasted; Workers observability for
    CPU per alarm), publish `node tools/publish-web.mjs cf-poll`, screenshot. Then Daniel decides
@@ -298,6 +302,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   reset): retrying it unchanged would fail until the platform dropped the alarm, ending the loop.
 - 2026-12-20 Updating a Preview did not restart its busy DO (old code kept running): recreate
   the Preview (delete + create) to roll out a change.
+- 2026-12-20 **A line heavier than the ceiling runs in parts** over consecutive alarms (fetch,
+  parse, normalise | trips | update), split by its estimate, not by the adaptive budget (that
+  would split every line after each boot): one line alone took 11–21 ms; in parts p99 is 7 ms.
+  Costs ≈ 6 more alarms a window (≈ 62k DO requests a day of the free 100k).
 - 2026-12-20 **TfL 429 from Cloudflare** without a key: one request per line at its plain URL
   (cache hits), 2 retries inside the invocation, and a line that answered last window keeps its
   trains for one failed window. Helped (210 → 255 trains) but half the lines still fail, so

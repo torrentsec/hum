@@ -296,7 +296,12 @@ Worker's clock does not move while it computes):
    line 1,038–1,151 at 12–21 ms, DLR 11–16 ms), none killed; a weekday peak
    has more. Offline, a Northern poll's CPU is parse 22 %, normalise 11 %,
    trips 39 %, update 33 %. The log names each part, so its share on
-   Cloudflare can be measured and the split point moved.
+   Cloudflare can be measured and the split point moved. ✅ Measured after
+   (Sunday 09:31–09:41, 429 alarms, 6–7 lines in parts, ≈ 21 alarms a window):
+   CPU p50 3 ms, p90 5 ms, p99 7 ms (was 13–15), 2 over 10 ms (0.5 %, was
+   2 %), none killed. Mean CPU of part 1 | part 2: Northern 3.1 | 4.0 ms
+   (800 predictions), DLR 1.4 | 3.5, Central 1.9 | 3.1, Elizabeth line
+   4.8 | 1.9 (1,256 predictions: its 1.2 MB parse dominates, max 15 ms).
 3. **Budget: slow start + AIMD**, as TCP does with a congestion window. B starts
    at its floor (1 ms: about one line per slice) after a boot, doubles each
    clean window up to `ssthresh` (3 ms), then grows by 0.5 ms per clean window
@@ -357,7 +362,7 @@ we call. The API sits behind a cache (`via: varnish`, `x-cache`,
 | Limit                         | Use                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                          |
-| DO requests 100k/day          | slices + extra parts + merge per window: 20 on a Sunday morning, ≤ 25 at a peak: ≤ 72k/day, less at night |
+| DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, ≤ 25 at a peak: ≤ 72k/day, less at night |
 | SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                               |
 | Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36                                               |
 | TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)                                        |

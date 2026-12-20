@@ -369,6 +369,7 @@ describe('tracker, scoped to some lines (SPEC §4.4)', () => {
     expect(back.lineTime(lineOf('l'))).toBe(T0 + 300_000);
     expect(back.lineTime(lineOf('d'))).toBe(T0 + 200_000);
     expect(back.lineTime(lineOf('j'))).toBe(T0);
+    expect(back.current()).toEqual(r.trains);
   });
 
   it('gives the same trains as a full update when lines are updated in groups', () => {

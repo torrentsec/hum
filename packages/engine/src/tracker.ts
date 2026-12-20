@@ -220,6 +220,11 @@ export class Tracker {
     };
   }
 
+  /** The trains now, by id (the objects themselves: read, don't change them). */
+  current(): Train[] {
+    return [...this.trains.values()].sort((a, b) => a.id - b.id);
+  }
+
   /** When the line was last updated (epoch ms), null before its first update. */
   lineTime(line: number): number | null {
     return this.lineNow.get(line) ?? this.lastNow;

@@ -1,0 +1,208 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { loadNetwork, type Network } from '@hum/engine';
+import type { NetworkFile } from '@hum/geo';
+import { describe, expect, it } from 'vitest';
+import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
+import { Poller, type Fetched, type FetchLines, type Merged } from '../src/poll/poller.ts';
+import { synthetic, warmUp } from '../src/poll/warm.ts';
+
+const repo = new URL('../../../', import.meta.url);
+const net: Network = loadNetwork(
+  JSON.parse(
+    readFileSync(new URL('apps/web/public/geo/network.v1.json', repo), 'utf8'),
+  ) as NetworkFile,
+);
+
+interface Frame {
+  t: string;
+  receivedAt: string;
+  date: string;
+  data: { lineId: string }[];
+}
+// 8 polls 30 s apart, tube (Northern, Circle, District, Piccadilly) and DLR.
+const fixture = JSON.parse(
+  gunzipSync(
+    readFileSync(
+      new URL(
+        'packages/engine/test/fixtures/tfl-arrivals/branches-loops-sequence--20261219T1542Z.json.gz',
+        repo,
+      ),
+    ),
+  ).toString('utf8'),
+) as { frames: Frame[] };
+const ticks = [...new Set(fixture.frames.map((f) => f.t))].map((t) =>
+  fixture.frames.filter((f) => f.t === t),
+);
+const W0 = Math.floor(Date.parse(fixture.frames[0]?.t ?? '') / WINDOW_MS);
+const FIXTURE_LINES = new Set(['northern', 'circle', 'district', 'piccadilly', 'dlr']);
+
+/** A fake TfL: the recorded poll of the window `now` falls in, for the lines asked. */
+function tfl(log: string[][], fail: ReadonlySet<string> = new Set()) {
+  let now = 0;
+  const fetch: FetchLines = (ids) => {
+    log.push([...ids]);
+    const k = Math.min(ticks.length - 1, Math.max(0, Math.floor(now / WINDOW_MS) - W0));
+    const frames = ticks[k] ?? [];
+    const f = frames[0];
+    const skew = f ? Date.parse(f.receivedAt) - Date.parse(f.date) : 0;
+    const out: Fetched = {
+      ok: !ids.some((id) => fail.has(id)),
+      status: 200,
+      receivedAt: now,
+      date: now - skew,
+      body: frames.flatMap((fr) => fr.data.filter((p) => ids.includes(p.lineId))),
+      error: null,
+    };
+    return Promise.resolve(out);
+  };
+  return { fetch, at: (t: number) => (now = t) };
+}
+
+/** Runs the poller step by step until `windows` merges have happened. */
+async function run(
+  p: Poller,
+  t: ReturnType<typeof tfl>,
+  start: number,
+  windows: number,
+): Promise<{ merged: Merged[]; end: number }> {
+  const merged: Merged[] = [];
+  let now = start;
+  for (let guard = 0; merged.length < windows && guard < 500; guard++) {
+    now = Math.max(now, p.nextAt(now));
+    t.at(now);
+    const m = await p.step(now, t.fetch);
+    if (m) merged.push(m);
+  }
+  return { merged, end: now };
+}
+
+describe('poller', () => {
+  it('runs a window as slices of lines, then merges every train into one message', async () => {
+    const log: string[][] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { merged } = await run(p, t, start, 1);
+    const m = merged[0];
+    expect(m).toBeDefined();
+    if (!m) return;
+    expect(m.seq).toBe(W0);
+    expect(m.ts).toBe(W0 * WINDOW_MS + MERGE_MS);
+    // At the floor every line but the smallest is a slice of its own.
+    expect(log.length).toBeGreaterThanOrEqual(15);
+    expect(new Set(log.flat()).size).toBe(19);
+    const snap = JSON.parse(m.snap) as { seq: number; ts: number; t: unknown[] };
+    expect(snap).toMatchObject({ seq: W0, ts: m.ts });
+    expect(snap.t.length).toBeGreaterThan(200);
+    expect(m.health).toMatchObject({ mode: 'poll', budget: FLOOR * 2, failures: 0 });
+    expect(m.health.window?.lines).toBe(19);
+  });
+
+  it('grows its budget window by window, so fewer, larger slices run', async () => {
+    const log: string[][] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { merged } = await run(p, t, start, 6);
+    expect(merged.map((m) => m.health.budget)).toEqual([500, 1_000, 2_000, 2_250, 2_500, 2_750]);
+    expect(merged.map((m) => m.seq)).toEqual([W0, W0 + 1, W0 + 2, W0 + 3, W0 + 4, W0 + 5]);
+    const slices = merged.map((m) => m.health.window?.slices ?? 0);
+    expect(slices[5]).toBeLessThan(slices[0] ?? 0);
+    expect(merged.every((m) => m.health.budget <= CEILING)).toBe(true);
+  });
+
+  it('backs off empty lines and keeps polling lines with trains', async () => {
+    const log: string[][] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { merged } = await run(p, t, start, 2);
+    // The recording has 5 lines: the other 14 came back empty in the first window.
+    expect(merged[0]?.health.backedOff).toHaveLength(14);
+    expect(merged[1]?.health.window?.lines).toBe(5);
+    const second = log.slice(-(merged[1]?.health.window?.slices ?? 0)).flat();
+    expect(new Set(second)).toEqual(FIXTURE_LINES);
+  });
+
+  it('after a failed invocation, starts the budget again low and splits the slices left', async () => {
+    const log: string[][] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { end } = await run(p, t, start, 4);
+    expect(p.health().budget).toBe(2_250);
+    // The next window's first slice fails (the platform retries it).
+    let now = p.nextAt(end);
+    t.at(now);
+    await p.step(now, t.fetch, true);
+    expect(p.health()).toMatchObject({ budget: FLOOR, ssthresh: 1_125, failures: 1 });
+    const { merged } = await run(p, t, now, 1);
+    // No growth for the window that failed.
+    expect(merged[0]?.health.budget).toBe(FLOOR);
+    now = merged[0]?.ts ?? now;
+    const next = await run(p, t, now, 1);
+    expect(next.merged[0]?.health.budget).toBe(FLOOR * 2);
+  });
+
+  it("ages out a failed line's trains and leaves the others alone", async () => {
+    const log: string[][] = [];
+    const t = tfl(log, new Set(['dlr']));
+    const start = W0 * WINDOW_MS + 1_000;
+    const ok = tfl([]);
+    const p = Poller.create(net, start);
+    // One window with DLR working, then DLR failing.
+    const first = await run(p, ok, start, 1);
+    const dlr = net.lineIdx.get('dlr') ?? -1;
+    const count = (m: Merged | undefined) =>
+      (JSON.parse(m?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter((x) => x[1] === dlr).length;
+    expect(count(first.merged[0])).toBeGreaterThan(5);
+    const { merged } = await run(p, t, first.end, 3);
+    // A failed request fails every line of its slice.
+    expect(merged.every((m) => m.health.window?.failedLines.includes('dlr'))).toBe(true);
+    // Gone after 3 polls without a listing, except trains held at a terminus (up to 20 min).
+    const left = (JSON.parse(merged[2]?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter(
+      (x) => x[1] === dlr,
+    );
+    expect(left.length).toBeLessThan(count(first.merged[0]) / 4);
+    expect(left.every((x) => ((x[6] ?? 0) & 1) === 1)).toBe(true);
+    const northern = net.lineIdx.get('northern') ?? -1;
+    const n = (JSON.parse(merged[2]?.snap ?? '') as { t: number[][] }).t.filter(
+      (x) => x[1] === northern,
+    );
+    expect(n.length).toBeGreaterThan(40);
+  });
+
+  it('restores from a checkpoint: same trains and ids, a new boot, the learned threshold', async () => {
+    const t = tfl([]);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { merged, end } = await run(p, t, start, 3);
+    const saved: unknown = JSON.parse(p.checkpoint(end));
+    const back = Poller.create(net, end + 5_000, saved);
+    expect(back.boot).toBe(end + 5_000);
+    expect(back.health()).toMatchObject({
+      budget: FLOOR,
+      ssthresh: 2_000,
+      trains: p.health().trains,
+    });
+    const ids = (m: Merged | undefined) =>
+      (JSON.parse(m?.snap ?? '{"t":[]}') as { t: number[][] }).t.map((x) => x[0]).sort();
+    const again = await run(back, t, end + 5_000, 1);
+    const before = new Set(ids(merged[2]));
+    const kept = ids(again.merged[0]).filter((id) => before.has(id)).length;
+    expect(kept / before.size).toBeGreaterThan(0.95);
+    // Too old, or not a checkpoint: a fresh start.
+    expect(Poller.create(net, end + 6 * 60_000, saved).health().trains).toBe(0);
+    expect(Poller.create(net, end, { v: 2 }).health().trains).toBe(0);
+  });
+});
+
+describe('warm-up', () => {
+  it('runs the engine over made-up predictions for a tube line, the DLR and an Overground line', () => {
+    const body = synthetic(net, 'victoria', Date.parse('2026-12-19T15:43:00Z'));
+    expect(body.length).toBeGreaterThan(20);
+    expect(warmUp(net, 1)).toBeGreaterThan(60);
+    expect(synthetic(net, 'no-such-line', 0)).toEqual([]);
+  });
+});

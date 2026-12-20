@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": [".", "../src/poll", "../src/protocol.ts"],
+  "exclude": ["../src/poll/runtime.ts"]
+}

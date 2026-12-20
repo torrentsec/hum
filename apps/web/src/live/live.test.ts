@@ -188,11 +188,34 @@ describe('TrainStore', () => {
     expect(store.size).toBe(1);
   });
 
-  it('dims stale and uncertain trains', () => {
+  it('dims stale, scheduled and uncertain trains', () => {
     const store = new TrainStore(new Tracks(network()));
-    store.reset(snap(0, [tuple(1, 0, 0, -1, 4), tuple(2, 1, 0, -1, 2)]), 0);
+    store.reset(
+      snap(0, [tuple(1, 0, 0, -1, 4), tuple(2, 1, 0, -1, 2), tuple(3, 2, 0, -1, 16 | 2)]),
+      0,
+    );
     const frame = run(store, 0, FADE_IN_MS + 100);
-    expect([...frame.alpha.slice(0, 2)].map((a) => Math.round(a * 100))).toEqual([35, 60]);
+    expect([...frame.alpha.slice(0, 3)].map((a) => Math.round(a * 100))).toEqual([35, 60, 55]);
+  });
+
+  it('draws a second store after the first, keeping the first one’s dots (trams)', () => {
+    const tracks = new Tracks(network());
+    const live = new TrainStore(tracks);
+    const trams = new TrainStore(tracks);
+    live.reset(snap(0, [tuple(1, 0, 0, -1), tuple(2, 1, 0, -1)]), 0);
+    trams.replace([tuple(1, 2, 500, -1, 16), tuple(9, 0, 0, -1, 16)], 0, 0);
+    // A frame too small for both: it grows and keeps the live dots.
+    let frame = live.frame(0, 0, makeFrame(1));
+    expect(frame.count).toBe(2);
+    const first = [...frame.positions.slice(0, 4)];
+    frame = trams.frame(0, 0, frame, frame.count);
+    expect(frame.count).toBe(4);
+    expect([...frame.positions.slice(0, 4)]).toEqual(first);
+    // The same id in both stores is two dots: the stores never touch.
+    expect(frame.positions[4]).toBeCloseTo(0.018 + 0.0045, 6);
+    // A live snapshot does not remove the trams.
+    live.reset(snap(30_000, []), 30_000);
+    expect(trams.size).toBe(2);
   });
 
   it('snaps to the target after a long gap (a hidden tab)', () => {

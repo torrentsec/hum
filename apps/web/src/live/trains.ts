@@ -15,6 +15,8 @@ export const FADE_OUT_MS = 2_000;
 
 const FLAG_UNCERTAIN = 2;
 const FLAG_STALE = 4;
+/** Placed from the timetable, not a live prediction (trams, SPEC §5.6). */
+const FLAG_SCHEDULED = 16;
 
 interface Shown {
   id: number;
@@ -76,10 +78,15 @@ export class TrainStore {
 
   /** A full snapshot: every listed train is updated or added; the rest fade out. */
   reset(snap: Snapshot, now: number): void {
+    this.replace(snap.t, snap.ts, now);
+  }
+
+  /** Every train in `tuples` (positions at server time `ts`) is updated or added; the rest fade out. */
+  replace(tuples: readonly TrainTuple[], ts: number, now: number): void {
     const listed = new Set<number>();
-    for (const t of snap.t) {
+    for (const t of tuples) {
       listed.add(t[0]);
-      this.put(t, snap.ts, now);
+      this.put(t, ts, now);
     }
     for (const train of this.trains.values()) {
       if (!listed.has(train.id) && train.goneAt === null) train.goneAt = now;
@@ -117,17 +124,22 @@ export class TrainStore {
 
   /**
    * Advances every dot to client time `now` (server time `serverNow`) and writes
-   * the dots to draw into `out`, growing it if needed. Returns `out` or its
-   * replacement.
+   * the dots to draw into `out` from dot `start` on (the dots before it are
+   * kept), growing it if needed. Returns `out` or its replacement.
    */
-  frame(now: number, serverNow: number, out: Frame): Frame {
+  frame(now: number, serverNow: number, out: Frame, start = 0): Frame {
     const dtS = this.lastFrame === null ? 0 : (now - this.lastFrame) / 1000;
     this.lastFrame = now;
     const k = dtS > SNAP_AFTER_S ? 1 : 1 - Math.exp(-dtS / CHASE_TAU_S);
     let frame = out;
-    const need = this.trains.size * 2;
-    if (frame.lines.length < need) frame = makeFrame(Math.ceil(need * 1.5));
-    let n = 0;
+    const need = start + this.trains.size * 2;
+    if (frame.lines.length < need) {
+      frame = makeFrame(Math.ceil(need * 1.5));
+      frame.positions.set(out.positions.subarray(0, 2 * start));
+      frame.lines.set(out.lines.subarray(0, start));
+      frame.alpha.set(out.alpha.subarray(0, start));
+    }
+    let n = start;
     for (const train of this.trains.values()) {
       const fadeIn = Math.min(1, (now - train.born) / FADE_IN_MS);
       let alpha = fadeIn * flagAlpha(train.tuple[6]);
@@ -196,6 +208,7 @@ export class TrainStore {
 
 function flagAlpha(flags: number): number {
   if (flags & FLAG_STALE) return 0.35;
+  if (flags & FLAG_SCHEDULED) return 0.55;
   if (flags & FLAG_UNCERTAIN) return 0.6;
   return 1;
 }

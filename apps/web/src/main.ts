@@ -101,6 +101,7 @@ function start(): void {
         startLive(map, net, {
           base: liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin),
           status: showStatus,
+          tramsUrl: `${import.meta.env.BASE_URL}geo/trams.v1.json`,
         });
       })
       .catch(failed);

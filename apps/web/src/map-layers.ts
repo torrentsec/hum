@@ -129,7 +129,13 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
     id: 'station-reach',
     filter: ['get', 'reach'],
     layout: { 'line-cap': 'butt' }, // round caps would close up the dashes
-    paint: { ...linkPaint, 'line-dasharray': [2, 2] },
+    // Fainter: it spans a few hundred metres, and must not read as track.
+    paint: {
+      ...linkPaint,
+      'line-opacity': zoomed(12, 0.12, 14, 0.3),
+      'line-width': zoomed(12, 1, 16, 2),
+      'line-dasharray': [2, 2],
+    },
   });
   map.addLayer({
     id: 'station',

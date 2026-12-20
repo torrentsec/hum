@@ -4,13 +4,11 @@
 // station complex: Liverpool Street's three stops on one sheet. Pure: times are
 // passed in.
 
-import type { TramCall } from '@hum/engine';
+import { complexOf, type TramCall } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 
 export interface BoardTrain {
   line: string;
-  /** The stop's NaPTAN id within the complex; null from a server that does not say. */
-  stop: string | null;
   platform: string | null;
   dest: string | null;
   eta: number;
@@ -56,6 +54,8 @@ export const ROWS = 3;
 export const TRAM_ROWS = 4;
 /** Shown when the feed names a destination the network doesn't know. */
 export const UNKNOWN_DEST = 'Check front of train';
+/** Shown for a train whose destination is this station: it arrives and terminates. */
+export const TERMINATES = 'Terminates here';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStrOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
@@ -75,8 +75,7 @@ export function readBoard(body: unknown): Board | null {
     const { line, platform, dest, eta, at } = r;
     if (typeof line !== 'string' || !isStrOrNull(platform) || !isStrOrNull(dest)) return null;
     if (!isNum(eta) || !isNum(at)) return null;
-    const stop = typeof r['stop'] === 'string' ? r['stop'] : null;
-    trains.push({ line, stop, platform, dest, eta, at });
+    trains.push({ line, platform, dest, eta, at });
   }
   return { id: b['id'], now: b['now'], live: b['live'], trains, busy: readBusy(b['busy']) };
 }
@@ -119,7 +118,7 @@ export function linesAt(net: NetworkFile, members: readonly number[]): number[] 
 
 /**
  * Groups for a station complex: its lines in the network's order; per line,
- * live platforms (per stop) by their soonest train, or the timetable's trams.
+ * live platforms by their soonest train, or the timetable's trams.
  * `now` is on the server's clock for the live board (the client's plus the
  * measured offset).
  */
@@ -131,6 +130,7 @@ export function boardGroups(
   now: number,
 ): BoardGroup[] {
   const out: BoardGroup[] = [];
+  const here = complexOf(net.stations, members[0] ?? -1)?.name;
   for (const li of linesAt(net, members)) {
     const line = net.lines[li];
     if (!line) continue;
@@ -144,31 +144,20 @@ export function boardGroups(
       out.push({ ...base, heading: 'Scheduled', scheduled: true, rows });
       continue;
     }
-    // Per stop and platform: a line can call at two stops of one complex.
-    const byPlatform = new Map<
-      string,
-      { stop: string | null; heading: string; rows: BoardRow[] }
-    >();
+    // Per platform name, across the complex's stops (the feed lists Liverpool
+    // Street's Elizabeth line platforms under two of them).
+    const byPlatform = new Map<string, BoardRow[]>();
     for (const t of board?.trains ?? []) {
       if (t.line !== line.id) continue;
-      const heading = t.platform ?? '';
-      const key = `${t.stop ?? ''}|${heading}`;
-      const g = byPlatform.get(key) ?? { stop: t.stop, heading, rows: [] };
-      if (g.rows.length < ROWS)
-        g.rows.push({ dest: t.dest ?? UNKNOWN_DEST, when: whenText(t.eta - now) });
-      byPlatform.set(key, g);
+      const key = t.platform ?? '';
+      const rows = byPlatform.get(key) ?? [];
+      const dest = t.dest === null ? UNKNOWN_DEST : t.dest === here ? TERMINATES : t.dest;
+      if (rows.length < ROWS) rows.push({ dest, when: whenText(t.eta - now) });
+      byPlatform.set(key, rows);
     }
-    // Two stops' platforms of one name are told apart by the stop's name.
-    const seen = new Map<string, number>();
-    for (const g of byPlatform.values()) seen.set(g.heading, (seen.get(g.heading) ?? 0) + 1);
     // The board is sorted by time, so platforms come in order of their soonest train.
-    for (const g of byPlatform.values()) {
-      const name = g.stop === null ? undefined : net.stations.find((s) => s.id === g.stop)?.name;
-      const heading =
-        (seen.get(g.heading) ?? 0) > 1 && name !== undefined
-          ? [g.heading, name].filter(Boolean).join(' · ')
-          : g.heading;
-      out.push({ ...base, heading, scheduled: false, rows: g.rows });
+    for (const [heading, rows] of byPlatform) {
+      out.push({ ...base, heading, scheduled: false, rows });
     }
   }
   return out;

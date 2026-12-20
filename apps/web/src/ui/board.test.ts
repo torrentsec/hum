@@ -7,6 +7,7 @@ import {
   busyWord,
   readBoard,
   stationNote,
+  TERMINATES,
   UNKNOWN_DEST,
   whenText,
   type Board,
@@ -30,7 +31,6 @@ const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 const train = (line: string, platform: string | null, dest: string | null, mins: number) => ({
   line,
-  stop: 'S0' as string | null,
   platform,
   dest,
   eta: NOW + mins * MIN,
@@ -47,9 +47,6 @@ describe('readBoard', () => {
     expect(readBoard({ ...body, busy: { now: 'lots', at: 1 } })?.busy).toBeNull();
     expect(readBoard(null)).toBeNull();
     expect(readBoard({ ...body, live: 'yes' })).toBeNull();
-    // An older server names no stop.
-    const { stop: _, ...old } = train('victoria', null, null, 2);
-    expect(readBoard({ ...body, trains: [old] })?.trains[0]?.stop).toBeNull();
     expect(
       readBoard({ ...body, trains: [{ ...train('victoria', null, null, 2), eta: 'soon' }] }),
     ).toBeNull();
@@ -91,22 +88,20 @@ describe('boardGroups', () => {
     expect(groups[1]?.rows.map((r) => r.when)).toEqual(['1 min', '4 min', '5 min']);
   });
 
-  it("lists a complex's lines together, naming the stop when two share a platform name", () => {
+  it("lists a complex's lines together, and trains ending there as terminating", () => {
     const two: Board = {
       ...board,
       trains: [
         train('victoria', 'Platform 1', 'North End', 1),
-        { ...train('piccadilly', 'Platform 1', 'Middle', 2), stop: 'S1' },
+        train('piccadilly', 'Platform 1', 'Middle', 2),
         train('piccadilly', 'Platform 1', 'North End', 3),
-        { ...train('piccadilly', 'Platform 2', 'Middle', 4), stop: 'S1' },
       ],
     };
-    const groups = boardGroups(net, [1, 0], two, null, NOW);
-    expect(groups.map((g) => [g.line, g.heading])).toEqual([
-      ['victoria', 'Platform 1'],
-      ['piccadilly', 'Platform 1 · North End'],
-      ['piccadilly', 'Platform 1 · Middle'],
-      ['piccadilly', 'Platform 2'],
+    // S1 (North End) on its own: trains to North End terminate there.
+    const groups = boardGroups(net, [1], two, null, NOW);
+    expect(groups.map((g) => [g.line, g.heading, g.rows.map((r) => r.dest)])).toEqual([
+      ['victoria', 'Platform 1', [TERMINATES]],
+      ['piccadilly', 'Platform 1', ['Middle', TERMINATES]],
     ]);
   });
 

@@ -76,6 +76,9 @@ tools/              tests for repo tooling (the Claude hooks)
   that skill.
 - Done means: tests green, typecheck clean, and for UI work one Playwright screenshot at the
   checkpoint (Playwright MCP only at checkpoints).
+- Keep README.md current (Daniel, 2026-12-20): when a user-visible feature, a command, the
+  layout or a deploy step changes, update README.md in the same branch. It is the public
+  front page: plain language, accurate, no secrets, the branding rules apply.
 - At the end of every phase and before any /compact, update PROGRESS.md (done, decisions with a
   one-line rationale, next step, open questions).
 - Ask Daniel only at checkpoints, for secrets, for paid resources and for anything irreversible.

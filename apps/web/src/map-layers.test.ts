@@ -25,7 +25,7 @@ describe('lineOpacity', () => {
       'case',
       ['in', ['get', 'id'], ['literal', ['dlr']]],
       0,
-      0.6,
+      0.85,
     ]);
   });
 });

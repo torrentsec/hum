@@ -17,7 +17,7 @@ const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...nu
 /** Line opacities, shown and hidden by the line filter (SPEC §11): a hidden line stays as a faint trace. */
 const OPACITY = {
   'line-glow': { shown: 0.3, hidden: 0 },
-  'line-heat': { shown: 0.6, hidden: 0 },
+  'line-heat': { shown: 0.85, hidden: 0 },
   'line-core': { shown: 0.95, hidden: 0.12 },
 } as const;
 
@@ -89,7 +89,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
         HEAT_COLOURS[1],
         HEAT_COLOURS[2],
       ],
-      'line-width': zoomed(9, 6, 12, 11, 15, 20),
+      'line-width': zoomed(9, 7, 12, 13, 15, 24),
       'line-blur': zoomed(9, 4, 12, 7, 15, 14),
       'line-opacity': OPACITY['line-heat'].shown,
     },

@@ -695,6 +695,20 @@ the timetable prior alone; the learned EWMA waits for Phase 2b (it needs the
 - **Level** needs both the ratio and an absolute excess, so a 3-minute gap on a
   2-minute line stays calm: level 1 at ratio ≥ 1.5 and `gap − expected` ≥ 2 min,
   2 at ≥ 2 and ≥ 4 min, 3 at ≥ 3 and ≥ 8 min.
+- **Line calibration** (2026-12-20): the timetable knows nothing of engineering
+  work, and the tracker can miss arrivals (a train that leaves the feed). On the
+  Preview one Sunday, most lines' recorded arrivals were 80–113 % of the
+  timetable's, the Circle line's 53 %: it glowed end to end. So each line's
+  **coverage** `c` = arrivals recorded / arrivals planned (Σ segments in their span
+  of trains per hour, while the line is fresh), over the last 60 min in 5-min
+  buckets, counted from its first answer. With ≥ 10 planned arrivals, `expected`
+  is divided by `min(1, c)`: a line running (or seen) at half strength glows only
+  where a gap is long by its own present standard; never stricter than the
+  timetable. Below `c` = 0.4 the line shows no heat: too little is seen to tell a
+  gap in the service from a gap in the data. `/health` `poll.arrivals.cover`
+  gives `c` per line. The cost: a disruption across a whole line lowers `c` and
+  with it the glow; heat shows local gaps, the line's dots (and Phase 4 line
+  status) the rest.
 - **Suppressed** for a line with < 3 trains on it, and for a line whose data is
   not fresh this window (TfL failed or it coasted): no new arrivals would read as
   a gap. Trams (timetable only, §5.6) never get gap heat.

@@ -14,6 +14,7 @@ import {
   originAllowed,
   parseEnvelope,
   parseOrigins,
+  STATION_PREFIX,
   tokenMatches,
   type Envelope,
   type Head,
@@ -103,6 +104,9 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const origins = parseOrigins(this.env.ORIGINS);
     const origin = request.headers.get('origin');
     if (POLL_ON) await this.startLoop();
+    if (request.method === 'GET' && url.pathname.startsWith(STATION_PREFIX)) {
+      return this.station(url.pathname.slice(STATION_PREFIX.length), corsHeaders(origin, origins));
+    }
     switch (`${request.method} ${url.pathname}`) {
       case 'POST /ingest':
         if (POLL_ON) return json({ error: 'polling: this Worker fetches TfL itself' }, 409);
@@ -284,6 +288,22 @@ export class LiveMap extends DurableObject<LiveEnv> {
       return new Response(null, { status: 304, headers });
     }
     return new Response(head.snap, { headers });
+  }
+
+  /** Next trains at one station from the poller's latest predictions (§11); no upstream call. */
+  private station(id: string, cors: Record<string, string>): Response {
+    const now = Date.now();
+    const net = network();
+    if (!/^[0-9A-Za-z]{4,20}$/.test(id) || !net.stations.some((s) => s.id === id)) {
+      return json({ error: 'no such station' }, 404, cors);
+    }
+    const b = (POLL_ON ? shared.poller?.board(id, now) : null) ?? {
+      id,
+      now,
+      live: false,
+      trains: [],
+    };
+    return json(b, 200, { ...cors, 'cache-control': 'no-store' });
   }
 
   private health(cors: Record<string, string>): Response {

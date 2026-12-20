@@ -149,3 +149,6 @@ export function corsHeaders(
   if (origin === null || !originAllowed(origin, allowed)) return {};
   return { 'access-control-allow-origin': origin, vary: 'Origin' };
 }
+
+/** `GET /station/:naptan` (§11, station sheet). */
+export const STATION_PREFIX = '/station/';

@@ -19,6 +19,7 @@ import {
   type TrackerState,
   type Trip,
 } from '@hum/engine';
+import { board, stationOf, type Board, type LineBoard } from './board.ts';
 import {
   afterFailure,
   afterPoll,
@@ -232,6 +233,8 @@ export class Poller {
   private last: WindowStats | null = null;
   /** Long gaps (§5.8); null when the headways are not for this network. */
   private readonly heat: GapHeat | null;
+  /** Each line's latest predictions, for station boards (§11). */
+  private readonly boards = new Map<number, LineBoard>();
   private heated: [number, number, number] | null = null;
   private readonly arrivedByLine = new Map<number, number>();
   /** Each line's coverage at the last merge (§5.8, line calibration), rounded. */
@@ -514,7 +517,7 @@ export class Poller {
       const line = lines[i] ?? -1;
       this.counted(f, now);
       if (f.ok && Array.isArray(f.body))
-        answered.push({ line, rows: f.body.length, preds: this.normalised(f), at: f.receivedAt });
+        answered.push({ line, rows: f.body.length, preds: this.normalised(f, line), at: f.receivedAt });
       else failed.push({ line, f });
     });
     if (answered.length > 0)
@@ -556,7 +559,7 @@ export class Poller {
       entry = { id, est, rows: 0, bytes: f.bytes, ok: f.ok };
       if (f.ok && Array.isArray(f.body)) {
         entry.rows = f.body.length;
-        const preds = this.normalised(f);
+        const preds = this.normalised(f, line);
         this.held.set(line, { f: { ...f, body: null }, rows: f.body.length, preds, trips: null });
       } else {
         this.failed([{ line, f }], plan.window);
@@ -585,10 +588,18 @@ export class Poller {
     };
   }
 
-  /** A response's predictions, with its own clock offset. */
-  private normalised(f: Fetched): Prediction[] {
+  /** A response's predictions, with its own clock offset; kept as the line's board (§11). */
+  private normalised(f: Fetched, line: number): Prediction[] {
     const body = Array.isArray(f.body) ? (f.body as unknown[]) : [];
-    return normalise(body, clockOffset([f]), f.receivedAt, this.net, emptyDropped());
+    const preds = normalise(body, clockOffset([f]), f.receivedAt, this.net, emptyDropped());
+    this.boards.set(line, { at: f.receivedAt, preds });
+    return preds;
+  }
+
+  /** Next trains at a station by NaPTAN id (§11, station sheet); null if the network has no such station. */
+  board(id: string, now: number): Board | null {
+    const station = stationOf(this.net, id);
+    return station === null ? null : board(this.net, station, this.boards, now);
   }
 
   /** A response in the window's request counts. */

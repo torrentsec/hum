@@ -466,6 +466,25 @@ describe('gap heat', () => {
   });
 });
 
+describe('station board', () => {
+  it("serves a station's next trains from the latest predictions, with no extra request", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    expect(p.board('940GZZLUCTN', start)?.live).toBe(false);
+    const log: string[] = [];
+    const { end } = await run(p, tfl(log), start, 2);
+    const requests = log.length;
+    const b = p.board('940GZZLUCTN', end);
+    expect(log).toHaveLength(requests);
+    expect(b?.live).toBe(true);
+    expect(b?.trains.length).toBeGreaterThan(2);
+    expect(b?.trains.every((t) => t.line === 'northern' && t.eta >= end - 30_000)).toBe(true);
+    expect(b?.trains.map((t) => t.eta)).toEqual(b?.trains.map((t) => t.eta).sort((x, y) => x - y));
+    expect(b?.trains.some((t) => t.dest !== null && t.platform !== null)).toBe(true);
+    expect(p.board('940GZZNOWHERE', end)).toBeNull();
+  });
+});
+
 describe('warm-up', () => {
   it('runs the engine over made-up predictions for a tube line, the DLR and an Overground line', () => {
     const body = synthetic(net, 'victoria', Date.parse('2026-12-19T15:43:00Z'));

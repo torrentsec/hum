@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs';
+import { loadNetwork, type Network, type Prediction } from '@hum/engine';
+import type { NetworkFile } from '@hum/geo';
+import { describe, expect, it } from 'vitest';
+import { board, PER_PLATFORM, stationOf, type LineBoard } from '../src/poll/board.ts';
+
+const repo = new URL('../../../', import.meta.url);
+const net: Network = loadNetwork(
+  JSON.parse(
+    readFileSync(new URL('apps/web/public/geo/network.v1.json', repo), 'utf8'),
+  ) as NetworkFile,
+);
+
+const line = (id: string) => net.lineIdx.get(id) ?? -1;
+const KX = stationOf(net, '940GZZLUKSX') ?? -1;
+const OAK = stationOf(net, '940GZZLUOAK') ?? -1;
+const COCKFOSTERS = stationOf(net, '940GZZLUCKS') ?? -1;
+const NOW = Date.parse('2026-12-20T15:00:00Z');
+const MIN = 60_000;
+
+function pred(l: string, station: number, eta: number, more: Partial<Prediction> = {}): Prediction {
+  return {
+    line: line(l),
+    vehicle: null,
+    station,
+    eta,
+    dest: null,
+    platform: 'Westbound - Platform 1',
+    direction: null,
+    loc: null,
+    ...more,
+  };
+}
+
+describe('station board', () => {
+  it('finds stations by NaPTAN id', () => {
+    expect(KX).toBeGreaterThanOrEqual(0);
+    expect(net.stations[KX]?.lines.length).toBeGreaterThan(3);
+    expect(stationOf(net, '940GZZNOWHERE')).toBeNull();
+  });
+
+  it("lists the station's next trains across its lines, soonest first", () => {
+    const at = NOW - 20_000;
+    const lines = new Map<number, LineBoard>([
+      [
+        line('piccadilly'),
+        {
+          at,
+          preds: [
+            pred('piccadilly', KX, NOW + 4 * MIN, {
+              dest: COCKFOSTERS,
+              platform: 'Eastbound - Platform 6',
+            }),
+            pred('piccadilly', OAK, NOW + MIN), // another station
+            pred('piccadilly', KX, NOW + 2 * MIN, { platform: 'Westbound - Platform 5' }),
+          ],
+        },
+      ],
+      [line('victoria'), { at, preds: [pred('victoria', KX, NOW + 3 * MIN)] }],
+    ]);
+    const b = board(net, KX, lines, NOW);
+    expect(b.id).toBe('940GZZLUKSX');
+    expect(b.live).toBe(true);
+    expect(b.trains.map((t) => [t.line, t.eta - NOW, t.dest])).toEqual([
+      ['piccadilly', 2 * MIN, null],
+      ['victoria', 3 * MIN, null],
+      ['piccadilly', 4 * MIN, 'Cockfosters'],
+    ]);
+    expect(b.trains[0]?.platform).toBe('Westbound - Platform 5');
+    expect(b.trains.every((t) => t.at === at)).toBe(true);
+  });
+
+  it('keeps a due train half a minute, drops older ones, and caps each platform', () => {
+    const preds = [
+      pred('victoria', KX, NOW - 40_000),
+      pred('victoria', KX, NOW - 20_000),
+      ...Array.from({ length: 6 }, (_, i) => pred('victoria', KX, NOW + (i + 1) * MIN)),
+      pred('victoria', KX, NOW + 9 * MIN, { platform: 'Southbound - Platform 4' }),
+    ];
+    const b = board(net, KX, new Map([[line('victoria'), { at: NOW, preds }]]), NOW);
+    expect(b.trains[0]?.eta).toBe(NOW - 20_000);
+    expect(b.trains.filter((t) => t.platform === 'Westbound - Platform 1')).toHaveLength(
+      PER_PLATFORM,
+    );
+    expect(b.trains.at(-1)?.platform).toBe('Southbound - Platform 4');
+  });
+
+  it('lists a train named twice at one platform once', () => {
+    const preds = [
+      pred('victoria', KX, NOW + MIN, { vehicle: '214' }),
+      pred('victoria', KX, NOW + MIN + 5_000, { vehicle: '214' }),
+      pred('victoria', KX, NOW + 2 * MIN, { vehicle: '215' }),
+    ];
+    const b = board(net, KX, new Map([[line('victoria'), { at: NOW, preds }]]), NOW);
+    expect(b.trains.map((t) => t.eta - NOW)).toEqual([MIN, 2 * MIN]);
+  });
+
+  it('is not live until one of its lines has predictions', () => {
+    const b = board(net, KX, new Map([[line('dlr'), { at: NOW, preds: [] }]]), NOW);
+    expect(b).toEqual({ id: '940GZZLUKSX', now: NOW, live: false, trains: [] });
+    expect(board(net, KX, new Map([[line('victoria'), { at: NOW, preds: [] }]]), NOW).live).toBe(
+      true,
+    );
+  });
+});

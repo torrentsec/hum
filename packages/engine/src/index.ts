@@ -28,6 +28,14 @@ export {
 } from './tracker.ts';
 export { parseLocation, type Location } from './location.ts';
 export {
+  FLAG_SCHEDULED,
+  loadTrams,
+  londonTime,
+  scheduledTrams,
+  type LondonTime,
+  type TramTimetable,
+} from './trams.ts';
+export {
   DeltaEncoder,
   project,
   snapshot,

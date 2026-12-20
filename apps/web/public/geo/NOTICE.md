@@ -9,3 +9,8 @@
 As it contains data derived from OpenStreetMap, the file is made available under
 the Open Database Licence 1.0 (https://opendatacommons.org/licenses/odbl/1-0/).
 Its `sources` field records the date and a hash of each input.
+
+`trams.v1.json` is built by `packages/geo` (`build:tram`) from the tram timetables:
+Powered by TfL Open Data. Its station indexes refer to the `network.v1.json` build named
+in its `net` field; `date` and `ver` record when the timetables were fetched and a hash
+of them.

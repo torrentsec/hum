@@ -45,7 +45,8 @@ export function glowColour(colour: string): string {
   return luminance(colour) < 0.02 ? DARK_LINE_GLOW : colour;
 }
 
-function positions(flat: readonly number[]): Position[] {
+/** A flat `[lon, lat, …]` geometry as GeoJSON positions. */
+export function positions(flat: readonly number[]): Position[] {
   const out: Position[] = [];
   for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
   return out;

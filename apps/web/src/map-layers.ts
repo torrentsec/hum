@@ -2,7 +2,8 @@
 // a wide, blurred, faint underlay for the glow and a thin core on top.
 
 import type { NetworkFile } from '@hum/geo';
-import type { Map as MapLibreMap } from 'maplibre-gl';
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import { heatGeoJson, HEAT_COLOURS, type Heat } from './live/heat.ts';
 import { linesGeoJson, stationsGeoJson } from './lines.ts';
 import { COLOURS } from './style.ts';
 
@@ -16,6 +17,7 @@ const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...nu
 /** Line opacities, shown and hidden by the line filter (SPEC §11): a hidden line stays as a faint trace. */
 const OPACITY = {
   'line-glow': { shown: 0.3, hidden: 0 },
+  'line-heat': { shown: 0.6, hidden: 0 },
   'line-core': { shown: 0.95, hidden: 0.12 },
 } as const;
 
@@ -31,14 +33,27 @@ export function lineOpacity(
 
 /** Fades the hidden lines' track; their trains are left out by the live layer. */
 export function setHiddenLines(map: MapLibreMap, hidden: readonly string[]): void {
-  for (const layer of ['line-glow', 'line-core'] as const) {
+  for (const layer of ['line-glow', 'line-heat', 'line-core'] as const) {
     if (map.getLayer(layer))
       map.setPaintProperty(layer, 'line-opacity', lineOpacity(layer, hidden));
   }
 }
 
+/** Replaces the long gaps drawn (SPEC §5.8) with the server's latest list. */
+export function setHeat(map: MapLibreMap, net: NetworkFile, heat: Heat): void {
+  const source = map.getSource<GeoJSONSource>('hum-heat');
+  if (source) void source.setData(heatGeoJson(net, heat));
+}
+
+/** The Lines panel's "Long gaps glow warm" checkbox. */
+export function showHeat(map: MapLibreMap, on: boolean): void {
+  if (map.getLayer('line-heat'))
+    map.setLayoutProperty('line-heat', 'visibility', on ? 'visible' : 'none');
+}
+
 export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
   map.addSource('hum-lines', { type: 'geojson', data: linesGeoJson(net) });
+  map.addSource('hum-heat', { type: 'geojson', data: heatGeoJson(net, []) });
   map.addSource('hum-stations', { type: 'geojson', data: stationsGeoJson(net) });
 
   const lineLayout = {
@@ -56,6 +71,27 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
       'line-width': zoomed(9, 5, 12, 9, 15, 18),
       'line-blur': zoomed(9, 4, 12, 7, 15, 14),
       'line-opacity': OPACITY['line-glow'].shown,
+    },
+  });
+  // Long gaps: a warm glow over the line's own, under its core (SPEC §5.8).
+  map.addLayer({
+    id: 'line-heat',
+    type: 'line',
+    source: 'hum-heat',
+    layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
+    paint: {
+      'line-color': [
+        'match',
+        ['get', 'level'],
+        1,
+        HEAT_COLOURS[0],
+        2,
+        HEAT_COLOURS[1],
+        HEAT_COLOURS[2],
+      ],
+      'line-width': zoomed(9, 6, 12, 11, 15, 20),
+      'line-blur': zoomed(9, 4, 12, 7, 15, 14),
+      'line-opacity': OPACITY['line-heat'].shown,
     },
   });
   map.addLayer({

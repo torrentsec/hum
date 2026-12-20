@@ -8,6 +8,7 @@ import type { NetworkFile } from '@hum/geo';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { glowColour } from '../lines.ts';
 import { LiveFeed } from './feed.ts';
+import { type Heat, readHeat, sameHeat } from './heat.ts';
 import { Tracks } from './tracks.ts';
 import { type Frame, makeFrame, TrainStore } from './trains.ts';
 import { fetchTrams, placeTrams, TRAM_REFRESH_MS } from './trams.ts';
@@ -33,6 +34,8 @@ export interface LiveOptions {
   tramsUrl?: string;
   /** One byte per line (1 shown, 0 hidden), read every frame: the line filter's (SPEC §11). */
   shown?: Uint8Array;
+  /** Long gaps changed (SPEC §5.8): each message's whole list, or none while the feed is paused. */
+  onHeat?: (heat: Heat) => void;
 }
 
 export interface Paint {
@@ -80,9 +83,17 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
   let mismatch = false;
   let quiet = false;
   let state: 'connecting' | 'live' | 'polling' = 'connecting';
+  let heat: Heat = [];
+  const setHeat = (next: Heat): void => {
+    if (sameHeat(heat, next)) return;
+    heat = next;
+    options.onHeat?.(next);
+  };
 
   const showStatus = (): void => {
     const now = Date.now();
+    // Old gaps are not news: a paused or mismatched feed shows none.
+    if (mismatch || (lastMessage > 0 && now - lastMessage > PAUSED_MS)) setHeat([]);
     if (mismatch) options.status('The map has been updated. Reload the page to see live trains.');
     else if (lastMessage === 0)
       options.status(state === 'polling' ? 'Live trains are unavailable right now.' : '');
@@ -111,10 +122,12 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
         }
         store.reset(event.snap, now);
         quiet = event.snap.quiet === true;
+        setHeat(readHeat(event.snap.heat, net));
       } else {
         if (mismatch) return;
         store.apply(event.delta, now);
         quiet = event.delta.quiet === true;
+        setHeat(readHeat(event.delta.heat, net));
       }
       lastMessage = now;
       showStatus();

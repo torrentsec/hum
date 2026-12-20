@@ -20,5 +20,12 @@ describe('lineOpacity', () => {
       0,
       0.3,
     ]);
+    // A hidden line's long gaps go with its glow.
+    expect(lineOpacity('line-heat', ['dlr'])).toEqual([
+      'case',
+      ['in', ['get', 'id'], ['literal', ['dlr']]],
+      0,
+      0.6,
+    ]);
   });
 });

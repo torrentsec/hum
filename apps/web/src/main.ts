@@ -11,9 +11,9 @@ import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-g
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { liveBase } from './live/feed.ts';
 import { startLive } from './live/live-layer.ts';
-import { addNetworkLayers, setHiddenLines } from './map-layers.ts';
+import { addNetworkLayers, setHeat, setHiddenLines, showHeat } from './map-layers.ts';
 import { baseStyle } from './style.ts';
-import { lightDismiss, polyfill, startLineFilter } from './ui/controls.ts';
+import { lightDismiss, polyfill, startHeatToggle, startLineFilter } from './ui/controls.ts';
 
 type Bounds = [[number, number], [number, number]];
 
@@ -105,11 +105,17 @@ function start(): void {
         const shown = startLineFilter(net, (hidden) => {
           setHiddenLines(map, hidden);
         });
+        startHeatToggle((on) => {
+          showHeat(map, on);
+        });
         startLive(map, net, {
           base: liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin),
           status: showStatus,
           tramsUrl: `${import.meta.env.BASE_URL}geo/trams.v1.json`,
           shown,
+          onHeat: (heat) => {
+            setHeat(map, net, heat);
+          },
         });
       })
       .catch(failed);

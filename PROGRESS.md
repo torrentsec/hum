@@ -82,6 +82,18 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - [ ] **Phase 4 – Enhancements**: heat layer, station sheet, line filter, About + attributions,
       PWA, share URLs; overlays (SPEC §13): B1 typical loading, B2 live busyness, B3 step-free
       view, B4 Darwin loading, B5 temperatures; 3.4 BOCPD (off by default), 3.6 crowding nowcast.
+  - [x] Line filter, share link, About (SPEC §11), 2026-12-20: "Lines" and "About" buttons top
+        left. Lines is a non-modal `<dialog popover>`: a checkbox per line (colour stroke, plain
+        name, a thin rule between modes, no mode names), Show all / Hide all; a hidden line's
+        track fades to 12 %, its trains (trams too) get alpha 0. `lines=` in the hash next to
+        `map=` (absent all, empty none, unknown ids ignored). About is a modal `<dialog
+closedby="any">` opened by `command="show-modal"`: what the dots are, trams from the
+        timetable, the independent notice, the §9 credits. Popover and Invoker Commands
+        polyfills load only where missing (separate 4 KB and 2 KB gzipped chunks); `closedby`
+        fallback for Safari. Checked in Chromium on `cf-poll.hum-673.pages.dev` (1280×800 and
+        390×844): panel, URL round trip, Esc, light dismiss, focus on Close; screenshot sent.
+  - [ ] Next in Phase 4: PWA manifest and icon, station sheet, heat layer, overlays B5, B1, B2,
+        B3 (B3 needs NR lift credentials for its NR half; B4 needs Darwin).
 - [ ] **Phase 5 – Polish**: TD berths, perf pass, Lighthouse ≥ 90, accessibility audit (incl. the
       step-free view), error/empty states, overnight mode, production deploy.
 - [ ] **Phase 6 – Rail journey planner** (docs/ROUTING.md, SPEC §16). **Do not start until Phase 5
@@ -319,6 +331,13 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   (cache hits), 2 retries inside the invocation, and a line that answered last window keeps its
   trains for one failed window. Helped (210 → 255 trains) but half the lines still fail, so
   the key is needed: with it TfL counts our calls alone (500/min; we make ≈ 40).
+- 2026-12-20 **Map buttons top left**, not bottom left: the credits span the whole bottom edge
+  on wide screens and open over it on phones; below 56rem the status line moves under them.
+- 2026-12-20 **Native dialogs and popovers, polyfilled only where missing** (modern-web-guidance:
+  `dialog`, `declarative-dialog-popover-control`, `light-dismiss-a-dialog`): no UI framework,
+  ≈ 3 KB more in the main bundle; the polyfills are separate chunks old browsers fetch alone.
+- 2026-12-20 Hidden lines keep a 12 % trace and their stations: the map keeps its shape, and
+  a shared link with a few lines still reads as London.
 
 ## Open questions
 

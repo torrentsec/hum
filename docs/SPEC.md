@@ -107,15 +107,14 @@ live train (§4.3). The interim logger (Q8) is the first piece of `services/inge
 
 ### 4.1 Routes (Worker)
 
-| Route                   | Handler | Notes                                                                                                                        |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                                                              |
-| `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                                    |
-| `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below                |
-| `GET /station/:naptan`  | DO      | next trains at one station from the DO's latest predictions (§11, station sheet; also on the socket); never an upstream call |
-| `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call                       |
-| `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)                 |
-| everything else         | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time                      |
+| Route                  | Handler | Notes                                                                                                                        |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /ws`              | DO      | WebSocket upgrade; hibernatable                                                                                              |
+| `GET /snapshot`        | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                                    |
+| `POST /ingest`         | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below                |
+| `GET /station/:naptan` | DO      | next trains at one station from the DO's latest predictions (§11, station sheet; also on the socket); never an upstream call |
+| `GET /health`          | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)                 |
+| everything else        | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time                      |
 
 Browser origins are limited by the `ORIGINS` var (exact origins or `https://*.<host>`
 for one leading label): the WebSocket upgrade from any other origin gets 403, and
@@ -197,7 +196,7 @@ last push and its age, `seq`, `net`, the socket count and ingest's own health
 
 ```sql
 snapshot(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER, ts INTEGER, net TEXT, boot INTEGER, body TEXT)
-crowding(station TEXT PRIMARY KEY, live TEXT, typical TEXT, updated INTEGER)  -- §13.2
+crowding(station TEXT PRIMARY KEY, live TEXT, typical TEXT, updated INTEGER)  -- push mode only (§13.2); not built
 meta(key TEXT PRIMARY KEY, value TEXT)  -- last push, ingest health
 ```
 
@@ -368,8 +367,8 @@ we call. The API sits behind a cache (`via: varnish`, `x-cache`,
 | DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                          |
 | DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, ≤ 25 at a peak: ≤ 72k/day, less at night |
 | SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                               |
-| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36                                               |
-| TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)                                        |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36; crowding fills to ≤ 48 (§13.2)               |
+| TfL                           | ≤ 40 line calls a minute + retries, + ≈ 52 crowding calls (§13.2), constant whatever the audience (§2)    |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a
@@ -1128,8 +1127,9 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     then "as of" the data's time. Platform names are TfL's plain text
     ("Westbound - Platform 1"); a destination the network doesn't know reads
     "Check front of train". Tram stops list the next **scheduled** trams from
-    `trams.v1.json`, labelled "Scheduled" (§5.6), with no request. Crowding (B2,
-    §13.2) joins the same sheet later. The open station is not in the share link.
+    `trams.v1.json`, labelled "Scheduled" (§5.6), with no request. How busy the
+    station is (B2, §13.2) shows under its lines. The open station is not in the
+    share link.
     - **Data**: the DO's board for the station, asked for on the live socket
       (`{"type":"station","id"}`, §4.1), or with `GET /station/:naptan` when
       the socket is down or has not answered in 5 s. On the socket an open
@@ -1212,13 +1212,45 @@ data is never described as live or real time.
 
 ### 13.2 Live station busyness (B2)
 
-- Ingest polls `/crowding/{naptan}/Live` for every station that has live data,
-  1/10 of the list per tick, so each is refreshed every 5 min. The snapshot carries
-  `busy: [stationIdx, round(ratio × 100)]`; deltas carry changes.
-- Halo on the station dot scaled by the live ratio. The station panel shows "Now"
-  (live estimate, with its `timeUtc`) against the typical curve for today (day
-  endpoint, fetched weekly by ingest and pushed into the DO's `crowding` table).
-- `GET /crowding/:naptan` serves both from the DO cache: no per-user TfL call.
+Cloudflare only (§4.4), 2026-12-20. The station sheet (§11) says how busy the
+station is now, next to how busy it usually is at that time.
+
+- **Source** (✅ 2026-12-20, tfl-api skill): `/crowding/{naptan}/Live` →
+  `{ dataAvailable, percentageOfBaseline, timeUtc }`. Of the 509 network
+  stations, 260 have data: 252 tube, 8 Elizabeth line, none on the Overground,
+  DLR or trams. ❓ The ratio is the share of the busiest the station has been
+  since July 2019, over the last 5 min (TfL staff on the developer forum; usually
+  0–1, can exceed 1); `timeUtc` lags ≈ 6–9 min. `/crowding/{naptan}/{Mon…Sun}`
+  gives the usual day on the same scale, 96 quarter-hour bands.
+- **Polling, inside the slices**: no alarm or request of its own. A slice takes up
+  to 8 crowding requests on top of its lines, as many as its CPU budget has
+  room for (estimate 0.3 ms each, a usual day 0.6 ms) and the subrequest limit
+  allows (`50 − 3 × lines − 2`); a part takes none. One try, 4 s deadline. Only
+  stations on a tube or Elizabeth line are asked. Per station: with data, every
+  5 min; without, again after 24 h; after a failure, in 2 min. The usual day is
+  asked once per London date for each station with data, after its live
+  requests. 260 stations every 5 min ≈ 26 requests a window (52 a minute) +
+  ≈ 260 a day, constant whatever the audience; within the key's 500 a minute
+  with the line polls. When slices have no room (budget at its floor after a
+  boot), values just refresh later. The step log counts them, so their cost can
+  be fitted as the lines' was.
+- **Kept in memory**, in the poller: per station, whether it has data, the last
+  ratio and its `timeUtc`, today's usual bands. The checkpoint row (already
+  written each merge) carries which stations have data and their last values,
+  so a restored poller does not ask the 50 stations without data again; the
+  usual days are asked again. No SQLite rows of their own.
+- **Served** in the station board (§11; `/station/:naptan` and the socket):
+  `busy: { now, at, usual } | null`, `now` the ratio, `at` its `timeUtc` (epoch
+  ms), `usual` the band of the usual day at `at` (null when not known). Null when
+  the station has no data or its value is over 30 min old.
+- **Words** (TfL's suggested cut-offs ❓): quiet < 0.4, busy 0.4–0.7, very busy
+  ≥ 0.7. The sheet: "Now: busy. Usually quiet at this time." and in its note "How
+  busy: from live station counts at 16:05." Never "crowded" or a number of people:
+  the data is a share of the station's own busiest.
+- Later: a halo on station dots scaled by the ratio (a layer, off by default),
+  carried in the snapshot as `busy: [stationIdx, round(ratio × 100)]`, deltas
+  carrying changes. Not built yet.
+- Push mode (§4.2) would need the same in ingest; not built.
 
 ### 13.3 Step-free view (B3)
 

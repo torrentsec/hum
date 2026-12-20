@@ -5,7 +5,7 @@ import type { HeadwayFile, NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
 import { Poller, type Merged, type StepLog } from '../src/poll/poller.ts';
-import type { Fetched, FetchLine } from '../src/poll/tfl.ts';
+import type { Fetched, FetchLine, FetchPath } from '../src/poll/tfl.ts';
 import { synthetic, warmUp } from '../src/poll/warm.ts';
 
 const repo = new URL('../../../', import.meta.url);
@@ -78,14 +78,17 @@ async function run(
   t: ReturnType<typeof tfl>,
   start: number,
   windows: number,
+  crowd: FetchPath | null = null,
+  steps: StepLog[] = [],
 ): Promise<{ merged: Merged[]; end: number }> {
   const merged: Merged[] = [];
   let now = start;
-  for (let guard = 0; merged.length < windows && guard < 500; guard++) {
+  for (let guard = 0; merged.length < windows && guard < 1_000; guard++) {
     now = Math.max(now, p.nextAt(now));
     t.at(now);
-    const m = await p.step(now, t.fetch);
+    const m = await p.step(now, t.fetch, false, crowd);
     if (m) merged.push(m);
+    if (p.lastStep) steps.push(p.lastStep);
   }
   return { merged, end: now };
 }
@@ -505,5 +508,81 @@ describe('warm-up', () => {
     expect(body.length).toBeGreaterThan(20);
     expect(warmUp(net, 1)).toBeGreaterThan(60);
     expect(synthetic(net, 'no-such-line', 0)).toEqual([]);
+  });
+});
+
+describe('live station busyness in the slices (§13.2)', () => {
+  /** A fake TfL crowding API: every station has data, measured 9 minutes ago. */
+  function crowding(paths: string[]) {
+    let now = 0;
+    const fetch: FetchPath = (path) => {
+      paths.push(path);
+      const live = path.endsWith('/Live');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        receivedAt: now + 50,
+        date: now,
+        body: live
+          ? {
+              dataAvailable: true,
+              percentageOfBaseline: 0.42,
+              timeUtc: new Date(now - 9 * 60_000).toISOString(),
+            }
+          : { isFound: false },
+        error: null,
+        cache: null,
+        tries: 1,
+        bytes: 128,
+        detail: null,
+      });
+    };
+    return { fetch, at: (t: number) => (now = t) };
+  }
+
+  it('plans its requests into the slices, 30 a window, and serves the value with the board', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const paths: string[] = [];
+    const c = crowding(paths);
+    const t = tfl([]);
+    // One clock for both fakes.
+    const both = {
+      fetch: t.fetch,
+      at: (now: number) => {
+        c.at(now);
+        return t.at(now);
+      },
+    };
+    const steps: StepLog[] = [];
+    const { merged, end } = await run(p, both, start, 4, c.fetch, steps);
+    // The first window was planned before the poller saw a crowding fetch.
+    expect(merged.slice(1).map((m) => m.health.window?.crowd.asked)).toEqual([30, 30, 30]);
+    const slices = steps.filter((s) => s.kind === 'slice');
+    for (const s of slices) {
+      const n = (s.crowd?.live ?? 0) + (s.crowd?.day ?? 0);
+      expect((s.lines?.length ?? 0) + n).toBeLessThanOrEqual(12);
+      expect(3 * (s.lines?.length ?? 0) + n).toBeLessThanOrEqual(48);
+    }
+    // No crowding request in a part: heavy lines use their whole budget.
+    expect(steps.filter((s) => s.kind === 'part').every((s) => s.crowd === undefined)).toBe(true);
+    const id = /^\/crowding\/([0-9A-Z]+)\/Live$/.exec(paths[0] ?? '')?.[1] ?? '';
+    expect(p.board(id, end)?.busy).toMatchObject({ now: 0.42, usual: null });
+    const last = merged.at(-1)?.health;
+    expect(last?.crowd.has).toBeGreaterThan(0);
+    expect(merged.reduce((n, m) => n + (m.health.window?.crowd.asked ?? 0), 0)).toBe(paths.length);
+    // The checkpoint carries it to a restored poller.
+    const back = Poller.create(net, end, JSON.parse(p.checkpoint(end)));
+    expect(back.board(id, end)?.busy).toEqual(p.board(id, end)?.busy);
+  });
+
+  it('asks nothing without a crowding fetch', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const steps: StepLog[] = [];
+    const { end } = await run(p, tfl([]), start, 1, null, steps);
+    expect(steps.every((s) => s.crowd === undefined)).toBe(true);
+    expect(p.board('940GZZLUCTN', end)?.busy).toBeNull();
+    expect(p.health().crowd).toMatchObject({ has: 0, none: 0 });
   });
 });

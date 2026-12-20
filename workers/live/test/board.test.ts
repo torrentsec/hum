@@ -118,6 +118,7 @@ describe('station board', () => {
       now: NOW,
       live: false,
       trains: [],
+      busy: null,
     });
     const recent = new Map([[line('victoria'), { at: NOW - STALE_MS, preds }]]);
     expect(board(net, KX, recent, NOW).trains).toHaveLength(1);
@@ -125,7 +126,7 @@ describe('station board', () => {
 
   it('is not live until one of its lines has predictions', () => {
     const b = board(net, KX, new Map([[line('dlr'), { at: NOW, preds: [] }]]), NOW);
-    expect(b).toEqual({ id: '940GZZLUKSX', now: NOW, live: false, trains: [] });
+    expect(b).toEqual({ id: '940GZZLUKSX', now: NOW, live: false, trains: [], busy: null });
     expect(board(net, KX, new Map([[line('victoria'), { at: NOW, preds: [] }]]), NOW).live).toBe(
       true,
     );

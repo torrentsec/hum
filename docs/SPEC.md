@@ -1222,18 +1222,24 @@ station is now, next to how busy it usually is at that time.
   since July 2019, over the last 5 min (TfL staff on the developer forum; usually
   0–1, can exceed 1); `timeUtc` lags ≈ 6–9 min. `/crowding/{naptan}/{Mon…Sun}`
   gives the usual day on the same scale, 96 quarter-hour bands.
-- **Polling, inside the slices**: no alarm or request of its own. A slice takes up
-  to 8 crowding requests on top of its lines, as many as its CPU budget has
-  room for (estimate 0.3 ms each, a usual day 0.6 ms) and the subrequest limit
-  allows (`50 − 3 × lines − 2`); a part takes none. One try, 4 s deadline. Only
-  stations on a tube or Elizabeth line are asked. Per station: with data, every
-  5 min; without, again after 24 h; after a failure, in 2 min. The usual day is
-  asked once per London date for each station with data, after its live
-  requests. 260 stations every 5 min ≈ 26 requests a window (52 a minute) +
-  ≈ 260 a day, constant whatever the audience; within the key's 500 a minute
-  with the line polls. When slices have no room (budget at its floor after a
-  boot), values just refresh later. The step log counts them, so their cost can
-  be fitted as the lines' was.
+- **Polling, inside the slices**: no alarm of its own. When a window is
+  planned, the crowding requests due in it (at most 30) join the packing as
+  small items (0.3 ms each, an estimate until fitted from the step log), so
+  they fill the gaps the lines leave and add a slice only when there is no
+  room; an item counts toward a slice's 12, so a slice stays ≤ 36
+  subrequests. At run time a slice asks for as many requests as it has items:
+  live values first (longest due first), then usual days. One try, 4 s
+  deadline. Only stations on a tube or Elizabeth line are asked. Per station:
+  with data, every 5 min; without, again after 24 h; after a failure, in
+  2 min. The usual day is asked once per London date for each station with
+  data. 260 stations every 5 min ≈ 26 requests a window (52 a minute) + ≈ 260
+  a day, constant whatever the audience; within the key's 500 a minute with the
+  line polls. ✅ Measured before (Preview `cf-poll`, 2026-12-20 16:00–16:25,
+  284 slices): the slices' spare budget was ≈ 3.4 ms a window but in pieces
+  (median 0.22 ms a slice), so using only what was left over gave 2–8
+  requests a window; merges took p50 4 ms, p99 10 ms, so they carry none.
+  The step log counts the requests, so their cost can be fitted as the lines'
+  was.
 - **Kept in memory**, in the poller: per station, whether it has data, the last
   ratio and its `timeUtc`, today's usual bands. The checkpoint row (already
   written each merge) carries which stations have data and their last values,

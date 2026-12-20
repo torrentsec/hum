@@ -23,7 +23,7 @@ import {
 } from './protocol.ts';
 import { stationOf, type Board } from './poll/board.ts';
 import { Poller } from './poll/poller.ts';
-import { headways, network, POLL_ON, shared, tflFetch } from './poll/runtime.ts';
+import { headways, network, POLL_ON, shared, tflCrowd, tflFetch } from './poll/runtime.ts';
 
 /**
  * Secrets, set with `wrangler secret put` (never in config): INGEST_TOKEN, and
@@ -231,7 +231,8 @@ export class LiveMap extends DurableObject<LiveEnv> {
     if (!POLL_ON) return;
     const poller = this.poller();
     const retried = (info?.retryCount ?? 0) > 0;
-    const merged = await poller.step(Date.now(), tflFetch(this.env.TFL_APP_KEY), retried);
+    const key = this.env.TFL_APP_KEY;
+    const merged = await poller.step(Date.now(), tflFetch(key), retried, tflCrowd(key));
     // One line per step: joined with the platform's CPU time, it shows which estimates are off.
     if (poller.lastStep) console.info(JSON.stringify({ step: poller.lastStep, retried }));
     if (merged) {
@@ -310,7 +311,15 @@ export class LiveMap extends DurableObject<LiveEnv> {
   /** A station's board, or null for an id that is not a station on the network. */
   private board(id: string, now: number): Board | null {
     if (stationOf(network(), id) === null) return null;
-    return (POLL_ON ? shared.poller?.board(id, now) : null) ?? { id, now, live: false, trains: [] };
+    return (
+      (POLL_ON ? shared.poller?.board(id, now) : null) ?? {
+        id,
+        now,
+        live: false,
+        trains: [],
+        busy: null,
+      }
+    );
   }
 
   private health(cors: Record<string, string>): Response {

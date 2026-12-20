@@ -20,6 +20,7 @@ import {
   type Trip,
 } from '@hum/engine';
 import { board, stationOf, type Board, type LineBoard } from './board.ts';
+import { Crowd, type CrowdHealth, type CrowdSaved } from './crowd.ts';
 import {
   afterFailure,
   afterPoll,
@@ -36,7 +37,7 @@ import {
   type LineState,
 } from './plan.ts';
 
-import type { Fetched, FetchLine } from './tfl.ts';
+import { MAX_TRIES, type Fetched, type FetchLine, type FetchPath } from './tfl.ts';
 
 /** Modes the engine positions (trams are drawn from the timetable, §5.6). */
 const MODES: ReadonlySet<string> = new Set(['tube', 'dlr', 'overground', 'elizabeth-line']);
@@ -81,6 +82,18 @@ const COST_US: Readonly<Record<string, number>> = {
 const LINE_US = 300;
 /** Per slice, whatever its lines (fit: 0.16 ms). */
 const SLICE_US = 200;
+/**
+ * A crowding request (§13.2), planned as an item of its own in a slice: an
+ * estimate until fitted from the step log (a live value is 128 B; a usual
+ * day, rarer, 5.4 KB).
+ */
+const CROWD_US = 300;
+/** In a slice's `lines`, one crowding request. */
+const CROWD = -1;
+/** At most this many crowding requests a window: 260 stations every 5 min is 26. */
+const CROWD_PER_WINDOW = 30;
+/** Subrequests per invocation on the free plan, less a margin of two. */
+const SUBREQUESTS = 48;
 
 /** A checkpoint older than this is not restored (as on the home server, §4.2). */
 export const MAX_CHECKPOINT_AGE_MS = 5 * 60_000;
@@ -95,11 +108,11 @@ const EARLY_MS = 250;
 type Part = { kind: 'part'; at: number; line: number; part: number; of: number };
 type Step = { kind: 'slice'; at: number; lines: number[] } | Part | { kind: 'merge'; at: number };
 
-/** The lines of `steps`, each once, in order. */
+/** The lines of `steps`, each once, in order (crowding requests left out). */
 function linesOf(steps: readonly Step[]): number[] {
   const seen = new Set<number>();
   for (const s of steps) {
-    if (s.kind === 'slice') for (const l of s.lines) seen.add(l);
+    if (s.kind === 'slice') for (const l of s.lines) if (l !== CROWD) seen.add(l);
     if (s.kind === 'part') seen.add(s.line);
   }
   return [...seen];
@@ -136,6 +149,8 @@ interface WindowStats {
   detail: string | null;
   /** Slowest line this window, retries included (ms). */
   slowestMs: number;
+  /** Crowding requests this window (§13.2), and how many failed. */
+  crowd: { asked: number; failed: number };
 }
 
 export interface PollHealth {
@@ -159,6 +174,8 @@ export interface PollHealth {
   arrivals: { since: number; byLine: Record<string, number>; cover: Record<string, number> };
   /** Segments held back from heat because the feed is not seen to cover them (§5.8, segment guard). */
   blind: string[];
+  /** Live station busyness (§13.2): stations with data, without, not asked yet, fresh values. */
+  crowd: CrowdHealth;
 }
 
 /**
@@ -179,6 +196,8 @@ export interface StepLog {
   lines?: { id: string; est: number; rows: number; bytes: number; ok: boolean }[];
   /** Merge: trains sent. */
   trains?: number;
+  /** Slice: crowding requests made (§13.2), live values and usual days, and failures. */
+  crowd?: { live: number; day: number; failed: number };
 }
 
 export interface Merged {
@@ -197,6 +216,8 @@ interface Checkpoint {
   tracker: TrackerState;
   budget: Budget;
   lines: [number, LineState][];
+  /** Stations asked for crowding and their last values (§13.2); absent before B2. */
+  crowd?: CrowdSaved;
 }
 
 const emptyStats = (window: number): WindowStats => ({
@@ -213,6 +234,7 @@ const emptyStats = (window: number): WindowStats => ({
   errors: {},
   detail: null,
   slowestMs: 0,
+  crowd: { asked: 0, failed: 0 },
 });
 
 export class Poller {
@@ -235,6 +257,12 @@ export class Poller {
   private readonly heat: GapHeat | null;
   /** Each line's latest predictions, for station boards (§11). */
   private readonly boards = new Map<number, LineBoard>();
+  /** Live station busyness (§13.2), asked for inside slices. */
+  private readonly crowd: Crowd;
+  /** The last step's time, for health between steps. */
+  private lastNow = 0;
+  /** Whether steps are given a crowding fetch: windows are then planned with its requests. */
+  private crowdOn = false;
   private heated: [number, number, number] | null = null;
   private readonly arrivedByLine = new Map<number, number>();
   /** Each line's coverage at the last merge (§5.8, line calibration), rounded. */
@@ -255,6 +283,8 @@ export class Poller {
     this.tracker = tracker;
     this.budget = budget;
     this.heat = hw ? new GapHeat(net, hw, guard) : null;
+    this.crowd = new Crowd(net);
+    this.lastNow = boot;
     net.lines.forEach((l, i) => {
       if (MODES.has(l.mode))
         this.lines.set(i, { weight: PRIOR[l.id] ?? DEFAULT_WEIGHT, empty: 0, next: 0, ok: -1 });
@@ -289,6 +319,7 @@ export class Poller {
         ? { ...initialBudget(), ssthresh: b.ssthresh, failures: b.failures }
         : initialBudget();
     const p = new Poller(net, now, Tracker.restore(net, c.tracker), budget, hw, guard);
+    p.crowd.restore(c.crowd, now);
     for (const e of Array.isArray(c.lines) ? c.lines : []) {
       const [line, s] = Array.isArray(e) ? e : [];
       const known = typeof line === 'number' ? p.lines.get(line) : undefined;
@@ -316,15 +347,23 @@ export class Poller {
   /**
    * Runs the step due at `now`, if any; a merge returns the message. `retried`:
    * the platform is retrying the invocation before this one, which failed.
+   * `crowd`: fetches live station busyness in the slices' spare room (§13.2).
    */
-  async step(now: number, fetch: FetchLine, retried = false): Promise<Merged | null> {
+  async step(
+    now: number,
+    fetch: FetchLine,
+    retried = false,
+    crowd: FetchPath | null = null,
+  ): Promise<Merged | null> {
+    this.lastNow = now;
+    this.crowdOn = crowd !== null;
     if (retried) this.fail(now);
     const plan = this.planFor(now);
     const next = plan.steps[0];
     this.lastStep = null;
     if (!next || next.at > now + EARLY_MS) return null;
     if (next.kind === 'slice') {
-      await this.slice(next.lines, fetch, plan.window, now);
+      await this.slice(next.lines, fetch, plan.window, now, crowd);
       plan.steps.shift();
       return null;
     }
@@ -345,11 +384,12 @@ export class Poller {
       tracker: this.tracker.save(),
       budget: this.budget,
       lines: [...this.lines],
+      crowd: this.crowd.save(),
     };
     return JSON.stringify(c);
   }
 
-  health(): PollHealth {
+  health(now = this.lastNow): PollHealth {
     const trains = this.tracker.current();
     const byMode: Record<string, number> = {};
     for (const t of trains) {
@@ -382,6 +422,7 @@ export class Poller {
         const name = (st: number) => this.net.stations[st]?.name ?? String(st);
         return `${this.net.lines[seg.line]?.id ?? ''} ${name(seg.from)}>${name(seg.to)}`;
       }),
+      crowd: this.crowd.health(now),
     };
   }
 
@@ -403,10 +444,15 @@ export class Poller {
   /**
    * The steps for `lines` in `window` from `now`, ending with the merge: first
    * the parts still to run of lines under way (`resume`), then each heavy line's
-   * parts, heaviest first, then the other lines packed into slices under the budget.
+   * parts, heaviest first, then the other lines packed into slices under the
+   * budget, with the crowding requests due this window as small items that fill
+   * the gaps (§13.2).
    */
   private schedule(window: number, now: number, lines: number[], resume: Part[] = []): Step[] {
     const whole: { line: number; weight: number }[] = [];
+    const start = window * WINDOW_MS;
+    const crowd = this.crowdOn ? Math.min(CROWD_PER_WINDOW, this.crowd.due(start + WINDOW_MS)) : 0;
+    for (let i = 0; i < crowd; i++) whole.push({ line: CROWD, weight: CROWD_US });
     const heavy: { line: number; weight: number; of: number }[] = [];
     for (const line of lines) {
       const weight = this.cost(line);
@@ -426,7 +472,6 @@ export class Poller {
         lines: group,
       })),
     ];
-    const start = window * WINDOW_MS;
     const times = sliceTimes(start, now, todo.length);
     todo.forEach((s, i) => (s.at = times[i] ?? now));
     todo.push({ kind: 'merge', at: Math.max(start + MERGE_MS, now) });
@@ -451,7 +496,8 @@ export class Poller {
     const first = plan.steps[0];
     if (known === plan) {
       if (first?.kind === 'part') out.add(first.line);
-      if (first?.kind === 'slice' && first.lines.length === 1) out.add(first.lines[0] ?? -1);
+      const only = first?.kind === 'slice' && first.lines.length === 1 ? first.lines[0] : undefined;
+      if (only !== undefined && only !== CROWD) out.add(only);
     } else {
       for (const line of linesOf(plan.steps))
         if (parts(this.cost(line) + SLICE_US) > 1) out.add(line);
@@ -494,9 +540,29 @@ export class Poller {
     fetch: FetchLine,
     window: number,
     now: number,
+    crowd: FetchPath | null,
   ): Promise<void> {
+    const slots = lines.filter((l) => l === CROWD).length;
+    lines = lines.filter((l) => l !== CROWD);
     const est = lines.map((l) => this.cost(l));
-    const results = await Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? '')));
+    const jobs =
+      crowd && slots > 0
+        ? this.crowd.take(now, Math.min(slots, SUBREQUESTS - MAX_TRIES * lines.length))
+        : [];
+    const [results, crowded] = await Promise.all([
+      Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? ''))),
+      crowd ? Promise.all(jobs.map((j) => crowd(j.path))) : [],
+    ]);
+    const tally = { live: 0, day: 0, failed: 0 };
+    jobs.forEach((j, i) => {
+      const f = crowded[i];
+      if (!f) return;
+      this.crowd.got(j, f, now);
+      tally[j.kind]++;
+      if (!f.ok) tally.failed++;
+    });
+    this.stats.crowd.asked += jobs.length;
+    this.stats.crowd.failed += tally.failed;
     this.lastStep = {
       kind: 'slice',
       window,
@@ -508,6 +574,7 @@ export class Poller {
         bytes: f.bytes,
         ok: f.ok,
       })),
+      ...(jobs.length > 0 ? { crowd: tally } : {}),
     };
     this.stats.slices++;
     this.stats.lines += lines.length;
@@ -601,10 +668,14 @@ export class Poller {
     return preds;
   }
 
-  /** Next trains at a station by NaPTAN id (§11, station sheet); null if the network has no such station. */
+  /**
+   * Next trains at a station by NaPTAN id (§11, station sheet), and how busy it
+   * is (§13.2); null if the network has no such station.
+   */
   board(id: string, now: number): Board | null {
     const station = stationOf(this.net, id);
-    return station === null ? null : board(this.net, station, this.boards, now);
+    if (station === null) return null;
+    return { ...board(this.net, station, this.boards, now), busy: this.crowd.busy(station, now) };
   }
 
   /** A response in the window's request counts. */

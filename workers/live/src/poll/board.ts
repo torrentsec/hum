@@ -3,6 +3,7 @@
 // upstream call.
 
 import type { Network, Prediction } from '@hum/engine';
+import type { Busy } from './crowd.ts';
 
 /** One line's latest normalised predictions and when they were received. */
 export interface LineBoard {
@@ -28,6 +29,8 @@ export interface Board {
   /** False when none of the station's lines has recent predictions. */
   live: boolean;
   trains: BoardTrain[];
+  /** How busy the station is (§13.2), or null: no data for it, or none recent. */
+  busy: Busy | null;
 }
 
 /** Trains kept per line and platform. */
@@ -59,7 +62,7 @@ export function board(
   now: number,
 ): Board {
   const st = net.stations[station];
-  const out: Board = { id: st?.id ?? '', now, live: false, trains: [] };
+  const out: Board = { id: st?.id ?? '', now, live: false, trains: [], busy: null };
   if (!st) return out;
   const all: { t: BoardTrain; vehicle: string | null }[] = [];
   for (const line of st.lines) {

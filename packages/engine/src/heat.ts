@@ -1,7 +1,8 @@
 // Gap heat (docs/SPEC.md §5.8): per directed segment, a level 0–3 from the time
 // since a train last completed it, against the timetable's headway for this
-// hour. The timetable prior alone for now (the learned EWMA is Phase 2b). Pure:
-// `now` is passed in, arrivals come from the tracker.
+// hour, stretched by how much of the line's planned service was seen in the last
+// hour (line calibration). The learned per-segment EWMA is Phase 2b. Pure: `now`
+// is passed in, arrivals come from the tracker.
 
 import type { HeadwayDay, HeadwayFile } from '@hum/geo';
 import type { Network } from './network.ts';
@@ -90,6 +91,17 @@ export function serviceTime(now: number): { day: HeadwayDay; min: number } {
 /** Whether a line's data is fresh this window, and how many trains it has. */
 export type LineState = (line: number) => { fresh: boolean; trains: number };
 
+/** Coverage (§5.8, line calibration): arrivals seen against planned, over this long. */
+const COVER_WINDOW_MS = 60 * 60_000;
+const COVER_BUCKET_MS = 5 * 60_000;
+const COVER_BUCKETS = COVER_WINDOW_MS / COVER_BUCKET_MS;
+/** Planned arrivals a line needs in the window before its coverage counts. */
+const MIN_PLANNED = 10;
+/** Below this coverage a line shows no heat: too little is seen to tell. */
+export const MIN_COVERAGE = 0.4;
+/** The longest step between two `levels` calls counted as planned time (a stalled loop adds nothing). */
+const MAX_STEP_MS = 60_000;
+
 export class GapHeat {
   private readonly net: Network;
   private readonly hw: Headways;
@@ -97,12 +109,20 @@ export class GapHeat {
   private readonly last: Float64Array;
   /** When each line first answered since start, epoch ms (NaN: not yet). */
   private readonly since: Float64Array;
+  /** Per bucket and line, arrivals seen and planned; `bucket` holds each slot's bucket number. */
+  private readonly seen: Float64Array;
+  private readonly planned: Float64Array;
+  private readonly bucket: Float64Array;
+  private lastLevels = NaN;
 
   constructor(net: Network, hw: Headways) {
     this.net = net;
     this.hw = hw;
     this.last = new Float64Array(net.segments.length).fill(NaN);
     this.since = new Float64Array(net.lines.length).fill(NaN);
+    this.seen = new Float64Array(COVER_BUCKETS * net.lines.length);
+    this.planned = new Float64Array(COVER_BUCKETS * net.lines.length);
+    this.bucket = new Float64Array(COVER_BUCKETS).fill(-1);
   }
 
   /** A line's data arrived at `at`: gaps on it count from its first answer, never from before. */
@@ -114,11 +134,37 @@ export class GapHeat {
     for (const a of arrivals) {
       const prev = this.last[a.seg];
       if (prev !== undefined && !(prev >= a.at)) this.last[a.seg] = a.at;
+      const slot = this.slot(a.at);
+      if (slot < 0) continue;
+      const i = slot * this.net.lines.length + a.line;
+      this.seen[i] = (this.seen[i] ?? 0) + 1;
     }
+  }
+
+  /**
+   * Arrivals seen over planned for `line` in the last hour (§5.8), or null
+   * while fewer than `MIN_PLANNED` were planned.
+   */
+  coverage(line: number, now: number): number | null {
+    const nLines = this.net.lines.length;
+    const current = Math.floor(now / COVER_BUCKET_MS);
+    let seen = 0;
+    let planned = 0;
+    for (let b = 0; b < COVER_BUCKETS; b++) {
+      const id = this.bucket[b] ?? -1;
+      if (id < 0 || id > current || current - id >= COVER_BUCKETS) continue;
+      seen += this.seen[b * nLines + line] ?? 0;
+      planned += this.planned[b * nLines + line] ?? 0;
+    }
+    return planned >= MIN_PLANNED ? seen / planned : null;
   }
 
   /** Non-zero levels, `[seg, level]` in segment order. */
   levels(now: number, lines: LineState): [number, number][] {
+    const step = Number.isNaN(this.lastLevels)
+      ? 0
+      : Math.min(MAX_STEP_MS, Math.max(0, now - this.lastLevels));
+    this.lastLevels = now;
     const { day, min } = serviceTime(now);
     const hour = Math.floor(min / 60) - DAY_START_MIN / 60;
     if (hour < 0 || hour >= 24) return [];
@@ -126,29 +172,61 @@ export class GapHeat {
     const first = this.hw.first[day];
     const lastPlanned = this.hw.last[day];
     const dayStart = now - min * 60_000;
-    const ok = new Map<number, boolean>();
+    const state = this.net.lines.map((_, l) => lines(l));
+    const inSpan = (s: number): number => {
+      const perHour = tph[s * 24 + hour] ?? 0;
+      const ok = min >= (first[s] ?? NaN) && min <= (lastPlanned[s] ?? NaN);
+      return ok ? perHour : 0;
+    };
+
+    // Planned arrivals since the last call, on lines TfL answered for.
+    const slot = this.slot(now);
+    if (slot >= 0 && step > 0) {
+      const nLines = this.net.lines.length;
+      this.net.segments.forEach((seg, s) => {
+        if (!state[seg.line]?.fresh || Number.isNaN(this.since[seg.line] ?? NaN)) return;
+        const i = slot * nLines + seg.line;
+        this.planned[i] = (this.planned[i] ?? 0) + (inSpan(s) * step) / 3_600_000;
+      });
+    }
+
+    // Per line: whether it may glow, and how far to stretch its expected gaps.
+    const scale = state.map((st, l) => {
+      if (!st.fresh || st.trains < MIN_TRAINS || Number.isNaN(this.since[l] ?? NaN)) return 0;
+      const c = this.coverage(l, now);
+      if (c === null || c >= 1) return 1;
+      return c < MIN_COVERAGE ? 0 : c;
+    });
+
     const out: [number, number][] = [];
     this.net.segments.forEach((seg, s) => {
-      const perHour = tph[s * 24 + hour] ?? 0;
-      const from = first[s] ?? NaN;
-      if (perHour === 0 || !(min >= from && min <= (lastPlanned[s] ?? NaN))) return;
-      let live = ok.get(seg.line);
-      if (live === undefined) {
-        const st = lines(seg.line);
-        live = st.fresh && st.trains >= MIN_TRAINS && !Number.isNaN(this.since[seg.line] ?? NaN);
-        ok.set(seg.line, live);
-      }
-      if (!live) return;
+      const c = scale[seg.line] ?? 0;
+      const perHour = inSpan(s);
+      if (c === 0 || perHour === 0) return;
       const arrived = this.last[s] ?? NaN;
       const start = Math.max(
         Number.isNaN(arrived) ? -Infinity : arrived,
         this.since[seg.line] ?? -Infinity,
-        dayStart + from * 60_000,
+        dayStart + (first[s] ?? 0) * 60_000,
       );
-      const level = heatLevel(now - start, 3_600_000 / perHour);
+      const level = heatLevel(now - start, 3_600_000 / perHour / c);
       if (level > 0) out.push([s, level]);
     });
     return out;
+  }
+
+  /** The coverage slot for time `t`, reset when it last held an older bucket; -1 if too old. */
+  private slot(t: number): number {
+    const id = Math.floor(t / COVER_BUCKET_MS);
+    const b = id % COVER_BUCKETS;
+    const held = this.bucket[b] ?? -1;
+    if (held === id) return b;
+    if (held > id) return -1;
+    this.bucket[b] = id;
+    const nLines = this.net.lines.length;
+    this.seen.fill(0, b * nLines, (b + 1) * nLines);
+    this.planned.fill(0, b * nLines, (b + 1) * nLines);
+    return b;
   }
 }
 

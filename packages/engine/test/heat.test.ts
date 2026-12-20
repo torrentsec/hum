@@ -133,6 +133,86 @@ describe('GapHeat', () => {
   });
 });
 
+describe('GapHeat line calibration', () => {
+  const net = loadNetwork(
+    makeNetwork([{ id: 'l', patterns: [{ stops: ['A', 'B', 'C'] }, { stops: ['C', 'B', 'A'] }] }]),
+  );
+  const segs = net.segments.length;
+  /** 30 trains an hour on each of the 4 segments: 1 planned arrival on the line every 30 s. */
+  const hw = (): Headways => {
+    const tph = new Uint8Array(segs * 24).fill(30);
+    const first = new Float64Array(segs).fill(300);
+    const last = new Float64Array(segs).fill(1470);
+    return {
+      tph: { monThu: tph, fri: tph, sat: tph, sun: tph },
+      first: { monThu: first, fri: first, sat: first, sun: first },
+      last: { monThu: last, fri: last, sat: last, sun: last },
+    };
+  };
+  const T = Date.parse('2026-12-21T08:00:00Z');
+  const fine = () => ({ fresh: true, trains: 5 });
+  const arrive = (seg: number, at: number) => ({ train: 1, line: 0, station: 0, seg, at });
+
+  /**
+   * An hour of merges every 30 s to T, with `perCall` arrivals at each (cycling
+   * over the segments; ½ = one every other merge).
+   */
+  function history(perCall: number, fresh = true): GapHeat {
+    const h = new GapHeat(net, hw());
+    h.answered(0, T - 60 * MIN);
+    let n = 0;
+    for (let k = 0; k <= 120; k++) {
+      const t = T - 60 * MIN + k * 30_000;
+      if (k > 0)
+        for (let due = k * perCall; n < Math.floor(due); n++) h.arrived([arrive(n % 4, t)]);
+      h.levels(t, () => ({ fresh, trains: 5 }));
+    }
+    return h;
+  }
+
+  it('stretches the expected gaps of a line seen at half strength', () => {
+    const h = history(0.5);
+    // The last arrivals: segment 3 at T, then 2, 1 and 0 a minute apart. At
+    // T + 7 min the gaps are 10, 9, 8 and 7 min: on the timetable's 2 min they
+    // would be levels 3, 2, 2, 2; at half strength (≈ 4 min), 2, 2, 1, 1.
+    const at = T + 7 * MIN;
+    expect(h.levels(at, fine)).toEqual([
+      [0, 2],
+      [1, 2],
+      [2, 1],
+      [3, 1],
+    ]);
+    // Seen 51 of 103 planned in the last hour's buckets (the newest call counts 1 min).
+    expect(h.coverage(0, at)).toBeCloseTo(51 / 103, 6);
+  });
+
+  it('is never stricter than the timetable', () => {
+    const h = history(2);
+    expect(h.coverage(0, T)).toBeGreaterThan(1.5);
+    const plain = new GapHeat(net, hw());
+    plain.answered(0, T - 60 * MIN);
+    // As in the history: segments 2 and 3 at T, 0 and 1 half a minute before.
+    for (const s of [2, 3]) plain.arrived([arrive(s, T)]);
+    for (const s of [0, 1]) plain.arrived([arrive(s, T - 30_000)]);
+    expect(h.levels(T + 7 * MIN, fine)).toEqual(plain.levels(T + 7 * MIN, fine));
+  });
+
+  it('shows no heat on a line where too little of the plan is seen', () => {
+    const h = history(0.3);
+    expect(h.coverage(0, T)).toBeLessThan(0.4);
+    expect(h.levels(T + 30 * MIN, fine)).toEqual([]);
+  });
+
+  it('plans nothing while the line is not fresh, and has no coverage before enough is planned', () => {
+    expect(history(0, false).coverage(0, T)).toBeNull();
+    const h = new GapHeat(net, hw());
+    h.answered(0, T - MIN);
+    h.levels(T - MIN, fine);
+    h.levels(T, fine);
+    expect(h.coverage(0, T)).toBeNull();
+  });
+});
+
 describe('loadHeadways', () => {
   const file = JSON.parse(
     readFileSync(new URL('../../../apps/web/public/geo/headways.v1.json', import.meta.url), 'utf8'),

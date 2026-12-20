@@ -517,7 +517,12 @@ export class Poller {
       const line = lines[i] ?? -1;
       this.counted(f, now);
       if (f.ok && Array.isArray(f.body))
-        answered.push({ line, rows: f.body.length, preds: this.normalised(f, line), at: f.receivedAt });
+        answered.push({
+          line,
+          rows: f.body.length,
+          preds: this.normalised(f, line),
+          at: f.receivedAt,
+        });
       else failed.push({ line, f });
     });
     if (answered.length > 0)

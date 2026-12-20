@@ -1129,7 +1129,7 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       keeps each line's latest normalised predictions (replaced at each answer,
       kept through a failure; ≈ 10 k objects in all), so the board is a filter
       over the station's lines: `{ id, now, live, trains: [{ line, platform,
-      dest, eta, at }] }`, `eta` and `at` (the data's receive time) in epoch ms,
+dest, eta, at }] }`, `eta` and `at` (the data's receive time) in epoch ms,
       sorted by `eta`, at most 4 per line and platform, nothing more than 30 s
       past. `live: false` when the DO has no predictions (push mode, or just
       started). No upstream call, so the request count to TfL stays constant;

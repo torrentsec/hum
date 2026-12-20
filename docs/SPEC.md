@@ -1116,8 +1116,10 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     base64.
   - **Station sheet** (Phase 4, 2026-12-20): tapping or clicking a station dot
     (they show from zoom 11; the nearest within 12 px wins) opens a non-modal
-    `<dialog>` (a sheet along the bottom on narrow screens, a panel on the right
-    on wide ones; Esc and a Close button; the map stays usable): the station's
+    `<dialog>` (a sheet along the bottom on narrow screens, just above the
+    credits, which stay in view, and the map slides the station above it; a
+    panel on the right on wide ones; Esc and a Close button; the map stays
+    usable): the station's
     name, its lines (colour and plain name) and **next trains** per line and
     platform, the next 3 each with destination and minutes ("due" under 1 min),
     then "as of" the data's time. Platform names are TfL's plain text

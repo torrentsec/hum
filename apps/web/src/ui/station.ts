@@ -176,9 +176,32 @@ export function startStationSheet(
     );
     render();
     if (!dialog.open) dialog.show();
+    reveal(st.lon, st.lat);
     void load();
     if (timer === null) timer = setInterval(tick, TICK_MS);
   };
+
+  /** Where the sheet covers the station (along the bottom), slides the map to show it above. */
+  const reveal = (lon: number, lat: number): void => {
+    const sheet = dialog.getBoundingClientRect();
+    const mapBox = map.getContainer().getBoundingClientRect();
+    if (sheet.left > mapBox.left + 8) return; // a panel at the side: nothing covered
+    const p = map.project([lon, lat]);
+    const top = sheet.top - mapBox.top;
+    if (p.y < top - 24) return;
+    map.easeTo({ center: [lon, lat], offset: [0, -(mapBox.height - top) / 2], duration: 400 });
+  };
+
+  // The credits' height, so the sheet sits above them on narrow screens.
+  const credits = map.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+  if (credits) {
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty(
+        '--credits',
+        `${String(Math.ceil(credits.getBoundingClientRect().height))}px`,
+      );
+    }).observe(credits);
+  }
 
   byId('station-close', HTMLButtonElement).addEventListener('click', close);
   dialog.addEventListener('close', () => {

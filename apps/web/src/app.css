@@ -265,23 +265,41 @@ body {
    sheet along the bottom on narrow ones, clear of the buttons; the map stays usable. */
 #station {
   position: fixed;
+  z-index: 5; /* above the map's own controls */
   inset: calc(var(--top) + var(--button) + 0.5rem) var(--left) auto auto;
   margin: 0;
   inline-size: min(21rem, calc(100vw - 1.5rem));
   max-block-size: calc(100vh - var(--button) - 5rem);
   max-block-size: calc(100dvh - var(--button) - 5rem);
+  overflow: hidden;
+}
+
+/* The name and lines stay put; the times scroll under them. */
+#station[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.station-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
+/* Narrow screens: along the bottom, just above the credits (their height is measured into
+   --credits), which stay in view. */
 @media (max-width: 40rem) {
   #station {
-    inset: auto 0 0;
+    inset: auto 0 var(--credits, 0px);
     inline-size: 100%;
     max-inline-size: none;
-    max-block-size: 55vh;
-    max-block-size: 55dvh;
-    padding-block-end: calc(1.1rem + env(safe-area-inset-bottom));
+    /* A fixed height: the sheet doesn't jump as the times load, and the map knows what it covers. */
+    block-size: min(50vh, calc(100vh - var(--credits, 0px) - 7rem));
+    block-size: min(50dvh, calc(100dvh - var(--credits, 0px) - 7rem));
+    max-block-size: none;
     border-radius: 12px 12px 0 0;
+    background: rgb(15 19 25);
   }
 }
 

@@ -17,6 +17,8 @@ export interface BoardTrain {
   platform: string | null;
   /** Destination station's name, or null when the network doesn't know it. */
   dest: string | null;
+  /** True when it ends at this station (the destination is in its complex). */
+  ends: boolean;
   /** Expected arrival, epoch ms on our clock. */
   eta: number;
   /** When the predictions were received, epoch ms. */
@@ -24,7 +26,7 @@ export interface BoardTrain {
 }
 
 export interface Board {
-  /** The complex's primary stop (§11): the id asked with, or its complex's first. */
+  /** The station asked about; the board covers its whole complex (§11). */
   id: string;
   now: number;
   /** False when none of the station's lines has recent predictions. */
@@ -69,9 +71,11 @@ export function board(
 ): Board {
   const c = complexOf(net.stations, station);
   const members = c?.members ?? [];
-  const primary = net.stations[members[0] ?? -1];
-  const out: Board = { id: primary?.id ?? '', now, live: false, trains: [], busy: null };
-  if (!primary) return out;
+  // The id asked with, so a client that asked by another of the complex's stops
+  // (one loaded before complexes) still recognises its answer.
+  const asked = net.stations[station];
+  const out: Board = { id: asked?.id ?? '', now, live: false, trains: [], busy: null };
+  if (!asked || members.length === 0) return out;
   const stops = new Set(members);
   const served = new Set(members.flatMap((m) => net.stations[m]?.lines ?? []));
   const all: { t: BoardTrain; vehicle: string | null }[] = [];
@@ -83,9 +87,16 @@ export function board(
     for (const p of lb.preds) {
       if (!stops.has(p.station) || p.eta < now - PAST_MS) continue;
       // A destination by its complex's name: "Liverpool Street", not "London Liverpool Street".
-      const dest = p.dest === null ? null : (complexOf(net.stations, p.dest)?.name ?? null);
+      const to = p.dest === null ? null : complexOf(net.stations, p.dest);
       all.push({
-        t: { line: id, platform: p.platform, dest, eta: p.eta, at: lb.at },
+        t: {
+          line: id,
+          platform: p.platform,
+          dest: to?.name ?? null,
+          ends: to !== null && to === c,
+          eta: p.eta,
+          at: lb.at,
+        },
         vehicle: p.vehicle,
       });
     }

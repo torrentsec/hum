@@ -6,7 +6,7 @@
 import {
   buildTrips,
   clockOffset,
-  complexOf,
+  complexes,
   DeltaEncoder,
   emptyDropped,
   GapHeat,
@@ -33,6 +33,7 @@ import {
   parts,
   shrink,
   sliceTimes,
+  topUp,
   WINDOW_MS,
   type Budget,
   type LineState,
@@ -91,7 +92,7 @@ const SLICE_US = 200;
 const CROWD_US = 300;
 /** In a slice's `lines`, one crowding request. */
 const CROWD = -1;
-/** At most this many crowding requests a window: 260 stations every 5 min is 26. */
+/** At most this many crowding requests a window (260 stations every 10 min is 13, plus usual days). */
 const CROWD_PER_WINDOW = 30;
 /** Subrequests per invocation on the free plan, less a margin of two. */
 const SUBREQUESTS = 48;
@@ -452,8 +453,11 @@ export class Poller {
   private schedule(window: number, now: number, lines: number[], resume: Part[] = []): Step[] {
     const whole: { line: number; weight: number }[] = [];
     const start = window * WINDOW_MS;
-    const crowd = this.crowdOn ? Math.min(CROWD_PER_WINDOW, this.crowd.due(start + WINDOW_MS)) : 0;
-    for (let i = 0; i < crowd; i++) whole.push({ line: CROWD, weight: CROWD_US });
+    // A replan (after a failure) counts what this window has asked already.
+    const asked = this.stats.window === window ? this.stats.crowd.asked : 0;
+    const crowd = this.crowdOn
+      ? Math.max(0, Math.min(CROWD_PER_WINDOW - asked, this.crowd.due(start + WINDOW_MS)))
+      : 0;
     const heavy: { line: number; weight: number; of: number }[] = [];
     for (const line of lines) {
       const weight = this.cost(line);
@@ -462,12 +466,16 @@ export class Poller {
       else whole.push({ line, weight });
     }
     heavy.sort((a, b) => b.weight - a.weight || a.line - b.line);
+    const room = this.budget.budget - SLICE_US;
+    const weightOf = new Map(whole.map((w) => [w.line, w.weight]));
+    const groups = pack(whole, room);
+    const loads = groups.map((g) => g.reduce((sum, l) => sum + (weightOf.get(l) ?? 0), 0));
     const todo: Step[] = [
       ...resume,
       ...heavy.flatMap(({ line, of }) =>
         Array.from({ length: of }, (_, part): Step => ({ kind: 'part', at: 0, line, part, of })),
       ),
-      ...pack(whole, this.budget.budget - SLICE_US).map((group): Step => ({
+      ...topUp(groups, loads, crowd, CROWD_US, room, CROWD).map((group): Step => ({
         kind: 'slice',
         at: 0,
         lines: group,
@@ -548,12 +556,16 @@ export class Poller {
     const est = lines.map((l) => this.cost(l));
     const jobs =
       crowd && slots > 0
-        ? this.crowd.take(now, Math.min(slots, SUBREQUESTS - MAX_TRIES * lines.length))
+        ? this.crowd.take(
+            now,
+            Math.min(slots, SUBREQUESTS - MAX_TRIES * lines.length),
+            (window + 1) * WINDOW_MS,
+          )
         : [];
-    const [results, crowded] = await Promise.all([
-      Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? ''))),
-      crowd ? Promise.all(jobs.map((j) => crowd(j.path))) : [],
-    ]);
+    // Lines first: an invocation has six connections open at once, and a
+    // crowding request's timer would run while it queued behind them.
+    const results = await Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? '')));
+    const crowded = crowd ? await Promise.all(jobs.map((j) => crowd(j.path))) : [];
     const tally = { live: 0, day: 0, failed: 0 };
     jobs.forEach((j, i) => {
       const f = crowded[i];
@@ -677,10 +689,13 @@ export class Poller {
     const station = stationOf(this.net, id);
     if (station === null) return null;
     const b = board(this.net, station, this.boards, now);
-    // The complex's first stop with a value: its primary is the Tube's, where TfL measures.
-    const members = complexOf(this.net.stations, station)?.members ?? [station];
+    // The complex's first stop with a value: its primary is the Tube's, where TfL
+    // measures. Not a reached stop's (Barbican's is not Farringdon's).
+    const { list, home } = complexes(this.net.stations);
+    const own = home[station] ?? -1;
     let busy: Busy | null = null;
-    for (const m of members) busy ??= this.crowd.busy(m, now);
+    for (const m of list[own]?.members ?? [station])
+      if (home[m] === own) busy ??= this.crowd.busy(m, now);
     return { ...b, busy };
   }
 

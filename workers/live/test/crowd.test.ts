@@ -7,6 +7,7 @@ import {
   Crowd,
   LIVE_EVERY_MS,
   MAX_AGE_MS,
+  MISS_MS,
   NONE_EVERY_MS,
   RETRY_MS,
   type CrowdJob,
@@ -25,13 +26,13 @@ const KX = stationOf(net, '940GZZLUKSX') ?? -1;
 const NOW = Date.parse('2026-12-20T16:10:00Z');
 const MEASURED = Date.parse('2026-12-20T16:01:00Z');
 
-const reply = (body: unknown, ok = true): Fetched => ({
+const reply = (body: unknown, ok = true, status = ok ? 200 : 429): Fetched => ({
   ok,
-  status: ok ? 200 : 429,
+  status,
   receivedAt: NOW,
   date: NOW,
   body: ok ? body : null,
-  error: ok ? null : 'HTTP 429',
+  error: ok ? null : `HTTP ${String(status)}`,
   cache: null,
   tries: 1,
   bytes: 100,
@@ -92,7 +93,7 @@ describe('Crowd (§13.2)', () => {
     ]);
   });
 
-  it('keeps a live value with the usual share at its time, and asks again in 5 minutes', () => {
+  it('keeps a live value with the usual share at its time, and asks again in 10 minutes', () => {
     const c = new Crowd(net);
     answerAll(c, NOW, (j) => (j.station === KX ? live(0.35) : reply({ dataAvailable: false })));
     expect(c.busy(KX, NOW)).toEqual({ now: 0.35, at: MEASURED, usual: null });
@@ -163,10 +164,80 @@ describe('Crowd (§13.2)', () => {
       unknown: 0,
       fresh: 1,
     });
-    // KX is asked again at once (its usual day too); the others wait their day out.
-    expect(r.take(NOW + 60_000, 10).map((j) => j.kind)).toEqual(['live', 'day']);
+    // KX keeps its turn (its usual day, not saved, is asked again); the others wait their day out.
+    expect(r.take(NOW + 60_000, 10).map((j) => j.kind)).toEqual(['day']);
+    expect(r.take(NOW + LIVE_EVERY_MS, 10).map((j) => j.kind)).toEqual(['live', 'day']);
+    expect(r.take(NOW + NONE_EVERY_MS - 1, 10_000)).toHaveLength(2);
     r.restore('garbage', NOW);
-    r.restore([[KX, 7, 1, 2], 'x', [-5, 1, 0.1, 1]], NOW);
+    r.restore(
+      [['940GZZLUKSX', 7, 1, 2, 0], 'x', [KX, 1, 0.9, 1, 0], ['nowhere', 1, 0.1, 1, 0]],
+      NOW,
+    );
     expect(r.busy(KX, NOW + 60_000)?.now).toBe(0.35);
+  });
+
+  it('restores by station id, so a rebuilt network with its stations reordered gets the right values', () => {
+    const c = new Crowd(net);
+    answerAll(c, NOW, (j) => (j.station === KX ? live(0.35) : reply({ dataAvailable: false })));
+    const flipped = { ...net, stations: [...net.stations].reverse() } as Network;
+    const r = new Crowd(flipped);
+    r.restore(JSON.parse(JSON.stringify(c.save())) as unknown, NOW);
+    const kx = flipped.stations.findIndex((s) => s.id === '940GZZLUKSX');
+    expect(kx).not.toBe(KX);
+    expect(r.busy(kx, NOW)?.now).toBe(0.35);
+    expect(r.busy(KX, NOW)).toBeNull();
+  });
+
+  it('gives a station that had data a short wait when it says it has none, doubling', () => {
+    const c = new Crowd(net);
+    answerAll(c, NOW, (j) => (j.station === KX ? live(0.35) : reply({ dataAvailable: false })));
+    const askKx = (t: number) => {
+      const job = c.take(t, 10_000).find((j) => j.station === KX && j.kind === 'live');
+      if (!job) throw new Error(`KX not due at +${String((t - NOW) / 60_000)} min`);
+      c.got(job, reply({ dataAvailable: false }), t);
+    };
+    let t = NOW + LIVE_EVERY_MS;
+    askKx(t);
+    // Still a station with data; its last value ages out as usual.
+    expect(c.health(t)).toMatchObject({ has: 1 });
+    expect(c.take(t + MISS_MS - 1, 10_000).some((j) => j.kind === 'live')).toBe(false);
+    t += MISS_MS;
+    askKx(t);
+    expect(c.take(t + 2 * MISS_MS - 1, 10_000).some((j) => j.kind === 'live')).toBe(false);
+    t += 2 * MISS_MS;
+    askKx(t);
+    // Data again: back to every 10 minutes.
+    const job = c.take(t + 4 * MISS_MS, 10_000).find((j) => j.station === KX && j.kind === 'live');
+    if (job) c.got(job, live(0.5, t + 4 * MISS_MS), t + 4 * MISS_MS);
+    expect(c.busy(KX, t + 4 * MISS_MS)?.now).toBe(0.5);
+    expect(c.take(t + 4 * MISS_MS + LIVE_EVERY_MS, 10_000).some((j) => j.station === KX)).toBe(
+      true,
+    );
+  });
+
+  it('waits a day after a refusal that will not change (a 404), 2 minutes after a 429', () => {
+    const c = new Crowd(net);
+    const jobs = answerAll(c, NOW, (j) =>
+      j.station === KX ? reply(null, false, 404) : reply(null, false, 429),
+    );
+    const again = c.take(NOW + RETRY_MS, 10_000);
+    expect(again).toHaveLength(jobs.length - 1);
+    expect(again.some((j) => j.station === KX)).toBe(false);
+    expect(c.take(NOW + NONE_EVERY_MS, 10_000).some((j) => j.station === KX)).toBe(true);
+  });
+
+  it('takes what is due by the end of the window it was planned for', () => {
+    const c = new Crowd(net);
+    answerAll(c, NOW, (j) => (j.station === KX ? live(0.35) : reply({ dataAvailable: false })));
+    c.take(NOW, 1).forEach((j) => {
+      c.got(
+        j,
+        day(() => 0.5),
+        NOW,
+      );
+    });
+    const early = NOW + LIVE_EVERY_MS - 10_000;
+    expect(c.take(early, 10)).toEqual([]);
+    expect(c.take(early, 10, early + 30_000).map((j) => j.station)).toEqual([KX]);
   });
 });

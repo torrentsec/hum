@@ -540,7 +540,7 @@ describe('live station busyness in the slices (§13.2)', () => {
     return { fetch, at: (t: number) => (now = t) };
   }
 
-  it('plans its requests into the slices, 30 a window, and serves the value with the board', async () => {
+  it('plans its requests into the slices, one extra slice a window at most, and serves the value with the board', async () => {
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const paths: string[] = [];
@@ -556,13 +556,20 @@ describe('live station busyness in the slices (§13.2)', () => {
     };
     const steps: StepLog[] = [];
     const { merged, end } = await run(p, both, start, 4, c.fetch, steps);
-    // The first window was planned before the poller saw a crowding fetch.
-    expect(merged.slice(1).map((m) => m.health.window?.crowd.asked)).toEqual([30, 30, 30]);
+    // The first window was planned before the poller saw a crowding fetch; then
+    // the room in the lines' slices and one slice of their own, growing with the budget.
+    const asked = merged.slice(1).map((m) => m.health.window?.crowd.asked ?? 0);
+    expect(asked.every((n) => n > 0 && n <= 30)).toBe(true);
+    expect(asked[2]).toBeGreaterThanOrEqual(12);
     const slices = steps.filter((s) => s.kind === 'slice');
     for (const s of slices) {
       const n = (s.crowd?.live ?? 0) + (s.crowd?.day ?? 0);
+      // ≤ 12 items a slice, so ≤ 36 subrequests with every line retried twice.
       expect((s.lines?.length ?? 0) + n).toBeLessThanOrEqual(12);
-      expect(3 * (s.lines?.length ?? 0) + n).toBeLessThanOrEqual(48);
+    }
+    for (const w of new Set(slices.map((s) => s.window))) {
+      const own = slices.filter((s) => s.window === w && (s.lines?.length ?? 0) === 0);
+      expect(own.length).toBeLessThanOrEqual(1);
     }
     // No crowding request in a part: heavy lines use their whole budget.
     expect(steps.filter((s) => s.kind === 'part').every((s) => s.crowd === undefined)).toBe(true);
@@ -574,6 +581,55 @@ describe('live station busyness in the slices (§13.2)', () => {
     // The checkpoint carries it to a restored poller.
     const back = Poller.create(net, end, JSON.parse(p.checkpoint(end)));
     expect(back.board(id, end)?.busy).toEqual(p.board(id, end)?.busy);
+  });
+
+  it('keeps to 30 requests a window when a failure replans it', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const c = crowding([]);
+    const t = tfl([]);
+    const both = {
+      fetch: t.fetch,
+      at: (now: number) => {
+        c.at(now);
+        return t.at(now);
+      },
+    };
+    const { end } = await run(p, both, start, 3, c.fetch);
+    // The next window's first two steps run, then one fails and is retried.
+    let now = end;
+    for (let i = 0; i < 2; i++) {
+      now = Math.max(now, p.nextAt(now));
+      both.at(now);
+      await p.step(now, t.fetch, false, c.fetch);
+    }
+    now = p.nextAt(now);
+    both.at(now);
+    await p.step(now, t.fetch, true, c.fetch);
+    const steps: StepLog[] = [];
+    const { merged } = await run(p, both, now, 1, c.fetch, steps);
+    expect(merged[0]?.health.window?.crowd.asked).toBeLessThanOrEqual(30);
+    const own = steps.filter((s) => s.kind === 'slice' && (s.lines?.length ?? 0) === 0);
+    expect(own.length).toBeLessThanOrEqual(1);
+  });
+
+  it("takes busyness from a complex's own stops, not one it reaches", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { end } = await run(p, tfl([]), start, 1);
+    const saved = JSON.parse(p.checkpoint(end)) as { crowd: unknown };
+    const at = end - 9 * 60_000;
+    saved.crowd = [
+      ['910GFRNDXR', 1, 0.42, at, end + 600_000],
+      ['940GZZLUBBN', 0, null, null, end + 86_400_000],
+    ];
+    const back = Poller.create(net, end, saved);
+    // Barbican lists the Elizabeth line at Farringdon, but its busyness is its own.
+    expect(back.board('940GZZLUBBN', end)?.busy).toBeNull();
+    expect(back.board('940GZZLUFCN', end)?.busy?.now).toBe(0.42);
+    expect(back.board('910GFRNDXR', end)?.busy?.now).toBe(0.42);
+    // The answer names the stop asked about.
+    expect(back.board('910GFRNDXR', end)?.id).toBe('910GFRNDXR');
   });
 
   it('asks nothing without a crowding fetch', async () => {

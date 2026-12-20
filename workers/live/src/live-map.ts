@@ -1,6 +1,7 @@
 // The Durable Object "london" (docs/SPEC.md §4.2): stores the latest snapshot
-// and fans each push out to every WebSocket. No alarm, no upstream calls, no
-// engine. Uses the Hibernation API, so idle sockets cost nothing.
+// and fans each push out to every WebSocket. Uses the Hibernation API, so idle
+// sockets cost nothing. With `POLL` on (§4.4, experiment) it polls TfL and runs
+// the engine itself on an alarm chain, and refuses pushes.
 
 import { DurableObject } from 'cloudflare:workers';
 import {
@@ -14,11 +15,22 @@ import {
   parseEnvelope,
   parseOrigins,
   tokenMatches,
+  type Envelope,
   type Head,
 } from './protocol.ts';
+import { Poller } from './poll/poller.ts';
+import { network, POLL_ON, shared, tflFetch } from './poll/runtime.ts';
 
-/** The one secret, set with `wrangler secret put` (never in config). */
-export type LiveEnv = Env & { INGEST_TOKEN?: string; ORIGINS?: string };
+/**
+ * Secrets, set with `wrangler secret put` (never in config): INGEST_TOKEN, and
+ * TFL_APP_KEY, optional, for polling (§4.4).
+ */
+export type LiveEnv = Env & {
+  INGEST_TOKEN?: string;
+  ORIGINS?: string;
+  POLL?: string;
+  TFL_APP_KEY?: string;
+};
 
 /** A socket may ask for a resync at most this often. */
 const RESYNC_EVERY_MS = 5_000;
@@ -46,6 +58,8 @@ export class LiveMap extends DurableObject<LiveEnv> {
   private readonly sql: SqlStorage;
   private head: Head | null = null;
   private loaded = false;
+  /** Whether this instance has checked that the poll alarm is set. */
+  private looping = false;
 
   constructor(ctx: DurableObjectState, env: LiveEnv) {
     super(ctx, env);
@@ -88,8 +102,10 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const url = new URL(request.url);
     const origins = parseOrigins(this.env.ORIGINS);
     const origin = request.headers.get('origin');
+    if (POLL_ON) await this.startLoop();
     switch (`${request.method} ${url.pathname}`) {
       case 'POST /ingest':
+        if (POLL_ON) return json({ error: 'polling: this Worker fetches TfL itself' }, 409);
         return this.ingest(request);
       case 'GET /ws':
         if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
@@ -119,12 +135,22 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const envelope = parseEnvelope(text);
     if (typeof envelope === 'string') return json({ error: envelope }, 400);
 
-    const head = this.load();
-    const action = decide(head, envelope);
-    if (action === 'stale') return json({ error: 'stale', seq: head?.seq ?? null }, 409);
-
     // The snapshot's own `ts` (position time) is near its start; avoid parsing ~20 KB.
     const ts = Number(/^\{[^{[]*?"ts":(\d+)/.exec(envelope.snap)?.[1] ?? envelope.sent);
+    const result = this.accept(envelope, ts, Date.now());
+    if (result.action === 'stale') return json({ error: 'stale', seq: result.seq }, 409);
+    return json({ ok: true, ...result });
+  }
+
+  /** Stores a new head and sends it to every socket (a push, or a poll window's merge). */
+  private accept(
+    envelope: Envelope,
+    ts: number,
+    now: number,
+  ): { action: 'stale' | 'delta' | 'full'; seq: number | null; sockets: number } {
+    const head = this.load();
+    const action = decide(head, envelope);
+    if (action === 'stale') return { action, seq: head?.seq ?? null, sockets: 0 };
     const next: Head = {
       seq: envelope.seq,
       ts,
@@ -132,7 +158,6 @@ export class LiveMap extends DurableObject<LiveEnv> {
       boot: envelope.boot,
       snap: envelope.snap,
     };
-    const now = Date.now();
     this.sql.exec(
       `INSERT INTO snapshot (id, seq, ts, net, boot, body) VALUES (1, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, ts = excluded.ts, net = excluded.net,
@@ -165,7 +190,45 @@ export class LiveMap extends DurableObject<LiveEnv> {
         // A socket closing mid-send; the runtime cleans it up.
       }
     }
-    return json({ ok: true, action, sockets: sent });
+    return { action, seq: next.seq, sockets: sent };
+  }
+
+  /** Sets the poll alarm if none is set: any request restarts a loop that stopped. */
+  private async startLoop(): Promise<void> {
+    if (this.looping) return;
+    this.looping = true;
+    if ((await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + 100);
+    }
+  }
+
+  /** This isolate's poller, or one restored from the last checkpoint. */
+  private poller(): Poller {
+    shared.poller ??= Poller.create(network(), Date.now(), parseOr(this.meta('poll'), null));
+    return shared.poller;
+  }
+
+  /**
+   * One step of the poll loop (§4.4): a slice of lines, or the window's merge.
+   * A retried alarm means the one before failed (threw, or ran out of CPU): the
+   * poller halves its budget.
+   */
+  override async alarm(info?: AlarmInvocationInfo): Promise<void> {
+    if (!POLL_ON) return;
+    const poller = this.poller();
+    const retried = (info?.retryCount ?? 0) > 0;
+    const merged = await poller.step(Date.now(), tflFetch(this.env.TFL_APP_KEY), retried);
+    if (merged) {
+      const now = Date.now();
+      const { health, ts, ...rest } = merged;
+      this.accept({ v: 1, ...rest, sent: now, overlays: null, health }, ts, now);
+      this.sql.exec(
+        'INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)',
+        'poll',
+        poller.checkpoint(now),
+      );
+    }
+    await this.ctx.storage.setAlarm(poller.nextAt(Date.now()));
   }
 
   private openSocket(): Response {
@@ -229,7 +292,9 @@ export class LiveMap extends DurableObject<LiveEnv> {
         seq: head?.seq ?? null,
         net: head?.net ?? null,
         sockets: this.ctx.getWebSockets().length,
+        mode: POLL_ON ? 'poll' : 'push',
         ingest,
+        poll: POLL_ON ? (shared.poller?.health() ?? null) : null,
       },
       200,
       cors,

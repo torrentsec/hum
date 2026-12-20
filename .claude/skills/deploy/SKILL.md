@@ -45,8 +45,13 @@ Never ask Daniel to paste a secret into chat.
 Version URLs (`wrangler versions upload --preview-alias`) do **not** work for
 Workers with Durable Objects. Use **Worker Previews** (Wrangler ≥ 4.135):
 
-1. `wrangler.jsonc` must have a `previews` block (it can be `{}`); DO classes and
-   migrations stay top level. Each Preview gets its own DO namespace and storage.
+1. `wrangler.jsonc` must have a `previews` block; DO classes and migrations stay
+   top level. Each Preview gets its own DO namespace and storage.
+   ✅ (2026-12-20) The `env.LIVE` binding is **not** inherited: it must be repeated
+   under `previews.durable_objects.bindings`, or every request throws
+   ("reading 'getByName'", error 1101). Read exceptions with the Workers
+   observability API (`POST accounts/{id}/workers/observability/telemetry/query`,
+   filter `$workers.scriptName`).
 2. Checks first: `pnpm typecheck && pnpm lint && pnpm test`, then
    `pnpm --filter @hum/live deploy:dry`.
 3. Deploy: `pnpm --filter @hum/live exec wrangler preview --name <phase-n>`.

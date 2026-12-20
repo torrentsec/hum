@@ -12,6 +12,7 @@ export {
   type Prediction,
 } from './normalise.ts';
 export { buildTrips, type Stop, type Trip } from './trips.ts';
+export { prepareTravel } from './travel.ts';
 export { locate, type Located, type Locations } from './locate.ts';
 export type { ResolveMemory } from './resolve.ts';
 export {
@@ -26,4 +27,11 @@ export {
   type Train,
 } from './tracker.ts';
 export { parseLocation, type Location } from './location.ts';
-export { DeltaEncoder, snapshot, type Delta, type Snapshot, type TrainTuple } from './wire.ts';
+export {
+  DeltaEncoder,
+  project,
+  snapshot,
+  type Delta,
+  type Snapshot,
+  type TrainTuple,
+} from './wire.ts';

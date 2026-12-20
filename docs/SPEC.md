@@ -225,6 +225,123 @@ If `net` differs from the client's cached network, the client refetches
 | Ingest restarts                                   | tracker restored from its local SQLite if `net` matches; log spool recovered (§14.2)                                                                                           |
 | Client WS fails                                   | backoff 1 s → 30 s with jitter; meanwhile poll `/snapshot` every 30 s                                                                                                          |
 
+### 4.4 Polling inside the Durable Object (Cloudflare only; experiment)
+
+Daniel, 2026-12-20: "try the cloudflare only version and maybe use advanced
+algorithms to compensate the limitations". The DO polls TfL and runs the TfL
+engine itself, so the live map needs no home server. Off unless the var
+`POLL` is `"on"`; tried on a Worker Preview first. The home-server path (§4.2)
+stays as it is: `/ingest` answers 409 while `POLL` is on.
+
+**Why it can fit in 10 ms per invocation** (measured 2026-12-20 on a Saturday
+15:43 recording, this container's CPU; Cloudflare's differ):
+
+- The whole network in one go cannot: 5.3 MB, parse 10.7 + engine 5.0 ms warm.
+  One line at a time can: the largest, the Elizabeth line (1 MB), costs 3.4 ms
+  warm; most lines ≤ 1 ms.
+- A line's first poll cost 11 ms (the travel-time memo filling up, §5.2); the
+  station-pair index (`prepareTravel`, built once) brings it to ≈ 2 ms.
+- A fresh isolate compiles the engine on its first runs: the Northern line's
+  first poll took 21 ms. A warm-up at module load (`prepareTravel` plus the
+  engine over synthetic predictions built from the network, ≈ 60–100 ms) brings
+  every line's first poll to ≤ 7 ms. Module load has its own limit (1 s startup
+  CPU), separate from the 10 ms.
+
+**The loop.** One alarm chain on the DO `london`. Each 30 s window W (aligned to
+:00 and :30, so `seq = floor(ts / 30 s)` and clients are unchanged):
+
+1. **Slices** at W + 2 s + i·Δ (Δ = 24 s / k for k slices). A slice fetches
+   `/Line/{id}/Arrivals` for each of its lines, in parallel (one request per
+   line, retried as below, 8 s deadline per line, `app_key` from the optional
+   secret `TFL_APP_KEY`), then parses, normalises (clock offset from each
+   response), builds trips and calls `tracker.update(trips, receivedAt, lines)`
+   for the lines that answered: the tracker updates only those lines (§5.2
+   step 5, scoped update). Lines that did not answer: see "Rate limits" below.
+2. **Merge** at W + 28 s: every train projected to the merge time with the
+   clients' own linear extrapolation (wire.ts), then snapshot and delta, stored
+   and sent through the same path as a push (§4.2 steps 2–3). Its `boot` is when
+   the poller's tracker was created or restored.
+3. **Checkpoint** at the merge: the tracker state in one SQLite row, restored
+   after the DO is reset or hibernates when `net` matches and it is < 5 min old.
+   The poller's state lives at module level, so an isolate that survives
+   hibernation keeps it without a restore.
+
+Any request starts the chain when `POLL` is on and no alarm is set.
+
+**Self-tuning, so the 10 ms holds without the Worker timing itself** (a
+Worker's clock does not move while it computes):
+
+1. **Packing.** Each line weighs its estimated CPU: its prediction count at its
+   last poll (prior: the Saturday 15:43 counts) × its cost per prediction,
+   measured warm on live `/Line/{id}/Arrivals` responses (tube ≈ 6 µs, DLR
+   ≈ 14 µs: no vehicle ids, so larger groups to chain; Overground and
+   Elizabeth line ≈ 3 µs), + 0.1 ms. Lines are packed into slices first-fit
+   decreasing under a budget B (µs per invocation); a line heavier than B is a
+   slice of its own. The window's plan is made at its first slice.
+2. **Budget: slow start + AIMD**, as TCP does with a congestion window. B starts
+   at its floor (1 ms: about one line per slice) after a boot, doubles each
+   clean window up to `ssthresh` (3 ms), then grows by 0.5 ms per clean window
+   up to a ceiling of 4.5 ms (live slices took 1.3–1.6× their estimate in a
+   dry run, garbage collection included: ≈ 7 ms). A
+   failure halves `ssthresh` and returns B to its floor. Failure: the alarm
+   arrives with `retryCount > 0` (the platform retries an alarm whose handler
+   threw or was killed for CPU). The retried slice is replanned under the new
+   budget, its lines split.
+3. **Warm-up at module load** (above), only when `POLL` is on.
+4. **Empty lines back off.** A line whose poll returned nothing and that has no
+   trains is polled every 2, 4, 8 then 16 windows (8 min); one prediction resets
+   it. At night this saves calls and alarms.
+5. **Even spacing.** Slices are spread over the window, so no invocation waits
+   on another and the DO stays awake (no gap ≥ 10 s) while lines are running.
+
+`/health` gains `poll`: on, budget, ssthresh, slices and lines last window,
+predictions, failed lines, failures, boots, backed-off lines; and per window
+the TfL requests, cache hits, retries, failure reasons, the slowest response
+and one failure's detail (status, `server`, `x-cache`, `Retry-After`, the
+start of the body; never the URL or the key).
+
+**Rate limits** (✅ 2026-12-20, Preview `cf-poll`, no key): TfL answered
+**HTTP 429** to 5–13 of 8–14 requests a window. Calls from Cloudflare come from
+addresses shared with every other Worker, so the anonymous limit is spent before
+we call. The API sits behind a cache (`via: varnish`, `x-cache`,
+`s-maxage=60`): single-line URLs that other apps call too were cache hits
+(`age` 48–53 s), comma lists always misses. So:
+
+1. **One request per line, at its plain URL** (`/Line/{id}/Arrivals`, no query
+   without a key): a hit is served by the cache, which can answer when the
+   rate-limited origin would not. A hit is up to 60 s old; the engine already
+   works from each prediction's `timestamp` and the response's `Date` (§5.2).
+2. **Retry inside the invocation**: a 429, a 5xx or a network error is retried
+   up to twice, after `Retry-After` when it is ≤ 1.5 s (longer: no retry), else
+   after 0.3–0.8 s with jitter, within the line's 8 s deadline. Waiting costs
+   wall time, not CPU. At most 12 lines a slice, so ≤ 36 subrequests (limit 50).
+3. **A failed fetch is not a vanished train.** A line that answered in the
+   previous window and fails in this one is left alone: its trains keep their
+   last predictions and the merge projects them on (they still move). Only from
+   its second failed window in a row is it updated with no trips, so its trains
+   go stale and age out as in §4.2 (gone after 3 such windows: 2 minutes in all).
+4. With `TFL_APP_KEY` (registered: 500 calls a minute) the URLs carry `app_key`
+   and may miss the shared cache; the limit is then ours alone.
+
+**Quotas for one poll loop** (free plan, §10):
+
+| Limit                         | Use                                                                 |
+| ----------------------------- | ------------------------------------------------------------------- |
+| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                    |
+| DO requests 100k/day          | k + 1 alarms per window, k ≤ 10 at a peak: ≤ 32k/day, less at night |
+| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day         |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36         |
+| TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)  |
+
+**Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
+every Durable Object on the account would stop for the rest of the UTC day. So a
+Preview polls only while production does not, and production is switched on only
+after the Preview is switched off or deleted.
+
+**What it does not cover.** The history log (§14: no logger without the home
+server; an R2 writer is not built) and National Rail (§7, Phase 3: long-lived
+feed connections). Both still need an always-on computer or another design.
+
 ## 5. Position engine (TfL modes)
 
 TfL arrivals are predictions (next stop + seconds away), not coordinates. The
@@ -402,6 +519,12 @@ That formula is for a train **approaching N** on P → N. The other cases (`loca
   `arrive` (never back), flag `stale`; gone on the 3rd poll in a row. A train
   whose vehicle is still listed, on a trip `locate` left pending, waits instead
   (`eta = -1`, not stale).
+- **Scoped update** (§4.4). `update(trips, now, lines)` updates only the trains of
+  `lines` (matching, vanishing and dwell above), from trips of those lines only;
+  other lines' trains are left as they were. Every line keeps its own last poll
+  time, the `since` of skipped-station arrivals. Updating lines in disjoint
+  groups at one `now` gives the same trains as one full update, apart from their
+  ids. Without `lines`, every line is updated (§4.2).
 - **Terminus dwell.** A train whose listings stop at a terminus (a pattern's end
   or its destination) when it is there or due within 90 s is held **at the
   platform** (fraction 1, `eta = -1`, flag `dwell`) for up to 20 min, and its
@@ -790,9 +913,12 @@ endorsed by any transport operator."
 Daniel's decision: **$0**, Cloudflare's free plan plus the home server.
 
 Why the TfL poll and the engines run on the home server: ✅ the free plan allows
-10 ms CPU per invocation, Durable Objects included. The arrivals feeds are ≈ 4.3 MB
-of JSON per tick even off-peak (§4.2), and `JSON.parse` alone takes tens of
-milliseconds.
+10 ms CPU per invocation, Durable Objects included, and the arrivals feeds are
+≈ 4.3 MB of JSON per tick off-peak, 5.3 MB at a Saturday peak (§4.2). Measured
+2026-12-20, the whole network in one invocation takes ≈ 16 ms warm (not "tens of
+milliseconds" as first thought: that figure came from a cold process), and one
+line at a time ≤ 3.4 ms. §4.4 is the experiment that polls one slice of lines
+per invocation inside the DO.
 
 | Free-plan limit (verified 2026-12-19)              | Hum's use                                                                       | Headroom / plan if exceeded                                                                                                       |
 | -------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |

@@ -15,16 +15,28 @@
   "vars": {
     // Browser origins allowed to open the WebSocket and read /snapshot, /health.
     "ORIGINS": "https://hum-673.pages.dev,http://localhost:5173",
+    // Polling inside the Durable Object (SPEC §4.4, experiment): off in
+    // production until a Preview has proven it. Only ONE poll loop may run on the
+    // account at a time (Durable Object duration quota).
+    "POLL": "off",
   },
   // Worker Previews (`wrangler preview --name <branch>`): each Preview gets its
   // own Durable Object namespace and storage.
+  // Previews poll TfL themselves (no home server needed). One Preview at a time:
+  // delete the old one before making another.
   "previews": {
+    // Previews do not inherit the binding (the class and migration stay top
+    // level); without it env.LIVE is undefined and every request throws.
+    "durable_objects": {
+      "bindings": [{ "name": "LIVE", "class_name": "LiveMap" }],
+    },
     "vars": {
       "ORIGINS": "https://*.hum-673.pages.dev,https://hum-673.pages.dev,http://localhost:5173",
+      "POLL": "on",
     },
   },
   // The one secret, INGEST_TOKEN, is set with `wrangler secret put` (production,
   // Daniel) or `wrangler preview secret put` (Previews); locally in .dev.vars.
-  // The Worker calls no upstream API: TfL and NR keys live only on the home
-  // server (SPEC §2).
+  // TFL_APP_KEY is optional, for polling (SPEC §4.4): only needed if TfL limits
+  // anonymous calls from Cloudflare. NR keys live only on the home server (§2).
 }

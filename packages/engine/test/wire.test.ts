@@ -4,7 +4,7 @@ import { loadNetwork } from '../src/network.ts';
 import { clockOffset, emptyDropped, normalise } from '../src/normalise.ts';
 import { FLAG_DWELL, FLAG_STALE, Tracker, type Train } from '../src/tracker.ts';
 import { buildTrips } from '../src/trips.ts';
-import { DeltaEncoder, snapshot, type TrainTuple } from '../src/wire.ts';
+import { DeltaEncoder, project, snapshot, type TrainTuple } from '../src/wire.ts';
 import { loadFixture, realNetworkFile, T0, ticks } from './helpers.ts';
 
 function train(over: Partial<Train> & { id: number }): Train {
@@ -121,5 +121,38 @@ describe('a whole-London frame on the wire', () => {
     expect(s.t.length).toBeGreaterThan(500);
     const gz = gzipSync(JSON.stringify(s)).length;
     expect(gz).toBeLessThan(40_000);
+  });
+});
+
+describe('project', () => {
+  const at = (line: number) => (line === 0 ? T0 : line === 1 ? T0 + 20_000 : null);
+
+  it("moves each train on from its own line's time, as a client would", () => {
+    const [a, b] = project(
+      [train({ id: 1 }), train({ id: 2, line: 1, fraction: 0.2, eta: 100 })],
+      at,
+      T0 + 30_000,
+    );
+    expect(a).toMatchObject({ id: 1, fraction: 0.75, eta: 30 });
+    expect(b).toMatchObject({ id: 2, fraction: 0.28, eta: 90 });
+  });
+
+  it('stops at the segment end, and leaves holding trains and unknown times alone', () => {
+    const held = train({ id: 2, fraction: 1, eta: -1 });
+    const unknown = train({ id: 3, line: 2 });
+    const [late, h, u, early] = project(
+      [train({ id: 1, eta: 20 }), held, unknown, train({ id: 4, line: 1 })],
+      at,
+      T0 + 30_000,
+    );
+    expect(late).toMatchObject({ fraction: 1, eta: 0 });
+    expect(h).toBe(held);
+    expect(u).toBe(unknown);
+    expect(early).toMatchObject({ fraction: 0.5 + 0.5 * (10 / 60), eta: 50 });
+  });
+
+  it('never moves a train back', () => {
+    const t = train({ id: 1 });
+    expect(project([t], at, T0 - 5_000)[0]).toBe(t);
   });
 });

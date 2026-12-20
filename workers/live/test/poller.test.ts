@@ -413,13 +413,18 @@ describe('gap heat', () => {
     expect(heat.length).toBeGreaterThan(20);
     expect(heat.map(([s]) => s)).toEqual(heat.map(([s]) => s).sort((a, b) => a - b));
     expect(heat.every(([, l]) => l >= 1 && l <= 3)).toBe(true);
-    expect(heat.some(([, l]) => l === 2)).toBe(true);
+    // Every train stopping at once also lowers the lines' coverage of their
+    // timetable, which softens the glow (§5.8, line calibration).
+    expect(heat.every(([, l]) => l === 1)).toBe(true);
+    expect(last.health.arrivals.cover['northern']).toBeLessThan(0.8);
     expect(new Set(heat.map(([s]) => lineOf(s)))).toEqual(new Set(['northern', 'district']));
     const [l1, l2, l3] = last.health.heat ?? [0, 0, 0];
     expect(l1 + l2 + l3).toBe(heat.length);
     // The arrivals it counted, per line, for checking against the timetable.
     expect(last.health.arrivals.since).toBe(start);
     expect(last.health.arrivals.byLine['northern']).toBeGreaterThan(20);
+    // Eight minutes in, the lines have their coverage of the plan.
+    expect(last.health.arrivals.cover['northern']).toBeGreaterThan(0);
     // Heat only grows while nothing arrives.
     expect(heatOf(merged[3]?.snap ?? '').length).toBeLessThanOrEqual(heat.length);
   });

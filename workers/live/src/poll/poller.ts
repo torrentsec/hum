@@ -155,7 +155,7 @@ export interface PollHealth {
    * Arrivals the tracker recorded per line since `since` (this poller's start):
    * against the timetable's trains, how much of each line heat can see.
    */
-  arrivals: { since: number; byLine: Record<string, number> };
+  arrivals: { since: number; byLine: Record<string, number>; cover: Record<string, number> };
 }
 
 /**
@@ -232,6 +232,8 @@ export class Poller {
   private readonly heat: GapHeat | null;
   private heated: [number, number, number] | null = null;
   private readonly arrivedByLine = new Map<number, number>();
+  /** Each line's coverage at the last merge (§5.8, line calibration), rounded. */
+  private cover: Record<string, number> = {};
   /** The last step run, for the log. */
   lastStep: StepLog | null = null;
 
@@ -364,6 +366,7 @@ export class Poller {
         byLine: Object.fromEntries(
           [...this.arrivedByLine].map(([l, n]) => [this.net.lines[l]?.id ?? String(l), n]),
         ),
+        cover: this.cover,
       },
     };
   }
@@ -673,6 +676,12 @@ export class Poller {
       fresh: this.lines.get(line)?.ok === window,
       trains: count.get(line) ?? 0,
     }));
+    const cover: Record<string, number> = {};
+    this.net.lines.forEach((l, i) => {
+      const c = this.heat?.coverage(i, now) ?? null;
+      if (c !== null) cover[l.id] = Math.round(c * 100) / 100;
+    });
+    this.cover = cover;
     const heated: [number, number, number] = [0, 0, 0];
     for (const [, level] of out)
       if (level >= 1 && level <= 3) heated[level - 1] = (heated[level - 1] ?? 0) + 1;

@@ -238,11 +238,11 @@ body {
   opacity: 0.25;
 }
 
-/* Below the lines: the long-gap glow (SPEC §5.8), its stroke amber to red. */
+/* Above the lines: the long-gap glow (SPEC §5.8), its stroke amber to red. */
 .option {
-  margin: 0;
-  padding-block-start: 0.35rem;
-  border-top: 1px solid var(--edge);
+  margin: 0 0 0.6rem;
+  padding-block-end: 0.35rem;
+  border-bottom: 1px solid var(--edge);
 }
 
 .heat-key {

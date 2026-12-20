@@ -22,23 +22,22 @@ describe('budget (slow start, then additive increase; halve on failure)', () => 
       b = grow(b);
       seen.push(b.budget);
     }
-    expect(seen.slice(0, 3)).toEqual([FLOOR * 2, FLOOR * 4, FLOOR * 8]);
-    expect(seen[3]).toBe(FLOOR * 8 + 250);
+    expect(seen.slice(0, 3)).toEqual([2_000, 3_000, 3_500]);
     expect(seen.at(-1)).toBe(CEILING);
   });
 
   it('on a failure halves the threshold and starts again from the floor', () => {
-    const b: Budget = { budget: 2_800, ssthresh: 2_000, failures: 0 };
+    const b: Budget = { budget: 5_600, ssthresh: 3_000, failures: 0 };
     const after = shrink(b);
-    expect(after).toEqual({ budget: FLOOR, ssthresh: 1_400, failures: 1 });
+    expect(after).toEqual({ budget: FLOOR, ssthresh: 2_800, failures: 1 });
     expect(shrink({ budget: FLOOR, ssthresh: FLOOR, failures: 3 })).toEqual({
       budget: FLOOR,
       ssthresh: FLOOR,
       failures: 4,
     });
     // Slow start stops at the lower threshold.
-    expect(grow(grow(after)).budget).toBe(1_000);
-    expect(grow(grow(grow(after))).budget).toBe(1_400);
+    expect(grow(grow(after)).budget).toBe(2_800);
+    expect(grow(grow(grow(after))).budget).toBe(3_300);
   });
 });
 

@@ -271,13 +271,18 @@ Any request starts the chain when `POLL` is on and no alarm is set.
 **Self-tuning, so the 10 ms holds without the Worker timing itself** (a
 Worker's clock does not move while it computes):
 
-1. **Packing.** Each line weighs its prediction count at its last poll (prior:
-   the Saturday 15:43 counts). Lines are packed into slices first-fit
-   decreasing under a budget B (predictions per invocation); a line heavier
-   than B is a slice of its own. The window's plan is made at its first slice.
+1. **Packing.** Each line weighs its estimated CPU: its prediction count at its
+   last poll (prior: the Saturday 15:43 counts) × its cost per prediction,
+   measured warm on live `/Line/{id}/Arrivals` responses (tube ≈ 6 µs, DLR
+   ≈ 14 µs: no vehicle ids, so larger groups to chain; Overground and
+   Elizabeth line ≈ 3 µs), + 0.1 ms. Lines are packed into slices first-fit
+   decreasing under a budget B (µs per invocation); a line heavier than B is a
+   slice of its own. The window's plan is made at its first slice.
 2. **Budget: slow start + AIMD**, as TCP does with a congestion window. B starts
-   at its floor (one line per slice) after a boot, doubles each clean window up
-   to `ssthresh`, then grows by a fixed step per clean window up to a ceiling. A
+   at its floor (1 ms: about one line per slice) after a boot, doubles each
+   clean window up to `ssthresh` (3 ms), then grows by 0.5 ms per clean window
+   up to a ceiling of 4.5 ms (live slices took 1.3–1.6× their estimate in a
+   dry run, garbage collection included: ≈ 7 ms). A
    failure halves `ssthresh` and returns B to its floor. Failure: the alarm
    arrives with `retryCount > 0` (the platform retries an alarm whose handler
    threw or was killed for CPU). The retried slice is replanned under the new
@@ -294,13 +299,13 @@ predictions, failed lines, failures, boots, backed-off lines.
 
 **Quotas for one poll loop** (free plan, §10):
 
-| Limit                         | Use                                                             |
-| ----------------------------- | --------------------------------------------------------------- |
-| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                |
-| DO requests 100k/day          | k + 1 alarms per window, k ≤ 8 by day: ≤ 26k/day, less at night |
-| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 4 × 2,880 ≈ 12k/day     |
-| Subrequests 50 per invocation | 1 per slice                                                     |
-| TfL                           | ≤ 16 calls a minute, constant whatever the audience (§2)        |
+| Limit                         | Use                                                                 |
+| ----------------------------- | ------------------------------------------------------------------- |
+| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                    |
+| DO requests 100k/day          | k + 1 alarms per window, k ≤ 10 at a peak: ≤ 32k/day, less at night |
+| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day         |
+| Subrequests 50 per invocation | 1 per slice                                                         |
+| TfL                           | ≤ 20 calls a minute, constant whatever the audience (§2)            |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a

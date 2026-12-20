@@ -69,6 +69,20 @@ const PRIOR: Readonly<Record<string, number>> = {
 };
 const DEFAULT_WEIGHT = 300;
 
+/**
+ * Warm parse + engine time per prediction (µs), measured per line on live
+ * `/Line/{id}/Arrivals` responses (2026-12-20): tube 4.7–6.4, DLR 13.6 (no
+ * vehicle ids, so larger groups to chain), Overground and Elizabeth line 2.4–2.7.
+ */
+const COST_US: Readonly<Record<string, number>> = {
+  tube: 6,
+  dlr: 14,
+  overground: 3,
+  'elizabeth-line': 3,
+};
+/** Per line in a slice: its request, its scope and its own groups. */
+const LINE_US = 100;
+
 /** A checkpoint older than this is not restored (as on the home server, §4.2). */
 export const MAX_CHECKPOINT_AGE_MS = 5 * 60_000;
 /** An alarm may run this early for its step. */
@@ -252,7 +266,7 @@ export class Poller {
     const start = window * WINDOW_MS;
     const due = [...this.lines]
       .filter(([, s]) => s.next <= window)
-      .map(([line, s]) => ({ line, weight: s.weight }));
+      .map(([line, s]) => ({ line, weight: this.cost(line, s.weight) }));
     const groups = pack(due, this.budget.budget);
     const times = sliceTimes(start, now, groups.length);
     const steps: Step[] = groups.map((lines, i) => ({
@@ -275,12 +289,20 @@ export class Poller {
     const left = plan.steps.flatMap((s) => (s.kind === 'slice' ? s.lines : []));
     const merge = plan.steps.find((s) => s.kind === 'merge');
     const groups = pack(
-      left.map((line) => ({ line, weight: this.lines.get(line)?.weight ?? DEFAULT_WEIGHT })),
+      left.map((line) => ({
+        line,
+        weight: this.cost(line, this.lines.get(line)?.weight ?? DEFAULT_WEIGHT),
+      })),
       this.budget.budget,
     );
     const times = sliceTimes(plan.window * WINDOW_MS, now, groups.length);
     plan.steps = groups.map((lines, i): Step => ({ kind: 'slice', at: times[i] ?? now, lines }));
     if (merge) plan.steps.push(merge);
+  }
+
+  /** A line's estimated CPU (µs) for `rows` predictions. */
+  private cost(line: number, rows: number): number {
+    return LINE_US + rows * (COST_US[this.net.lines[line]?.mode ?? ''] ?? 6);
   }
 
   private async slice(lines: readonly number[], fetch: FetchLines, window: number): Promise<void> {

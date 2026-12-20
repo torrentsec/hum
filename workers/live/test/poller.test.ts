@@ -105,7 +105,7 @@ describe('poller', () => {
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const { merged } = await run(p, t, start, 6);
-    expect(merged.map((m) => m.health.budget)).toEqual([500, 1_000, 2_000, 2_250, 2_500, 2_750]);
+    expect(merged.map((m) => m.health.budget)).toEqual([2_000, 3_000, 3_500, 4_000, 4_500, 4_500]);
     expect(merged.map((m) => m.seq)).toEqual([W0, W0 + 1, W0 + 2, W0 + 3, W0 + 4, W0 + 5]);
     const slices = merged.map((m) => m.health.window?.slices ?? 0);
     expect(slices[5]).toBeLessThan(slices[0] ?? 0);
@@ -131,12 +131,12 @@ describe('poller', () => {
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const { end } = await run(p, t, start, 4);
-    expect(p.health().budget).toBe(2_250);
+    expect(p.health().budget).toBe(4_000);
     // The next window's first slice fails (the platform retries it).
     let now = p.nextAt(end);
     t.at(now);
     await p.step(now, t.fetch, true);
-    expect(p.health()).toMatchObject({ budget: FLOOR, ssthresh: 1_125, failures: 1 });
+    expect(p.health()).toMatchObject({ budget: FLOOR, ssthresh: 2_000, failures: 1 });
     const { merged } = await run(p, t, now, 1);
     // No growth for the window that failed.
     expect(merged[0]?.health.budget).toBe(FLOOR);
@@ -183,7 +183,7 @@ describe('poller', () => {
     expect(back.boot).toBe(end + 5_000);
     expect(back.health()).toMatchObject({
       budget: FLOOR,
-      ssthresh: 2_000,
+      ssthresh: 3_000,
       trains: p.health().trains,
     });
     const ids = (m: Merged | undefined) =>

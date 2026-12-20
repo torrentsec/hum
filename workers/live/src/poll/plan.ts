@@ -12,14 +12,16 @@ export const LAST_SLICE_MS = 26_000;
 export const MERGE_MS = 28_000;
 
 /**
- * Predictions per invocation. The floor puts nearly every line in a slice of
- * its own; the ceiling (≈ 6 ms of parsing and engine warm, measured
- * 2026-12-20) keeps a margin under the 10 ms for slower CPUs and the merge.
+ * Estimated CPU per invocation (µs; a line's estimate is its predictions × its
+ * cost per prediction, see poller.ts). The floor puts nearly every line in a
+ * slice of its own. The ceiling: live slices took 1.3–1.6× their estimate
+ * (garbage collection, several lines' groups), so 4.5 ms of estimate is ≈ 7 ms,
+ * leaving a margin under the 10 ms (2026-12-20).
  */
-export const FLOOR = 250;
-export const CEILING = 3_000;
-const STEP = 250;
-const START_THRESHOLD = 2_000;
+export const FLOOR = 1_000;
+export const CEILING = 4_500;
+const STEP = 500;
+const START_THRESHOLD = 3_000;
 
 export interface Budget {
   budget: number;

@@ -17,7 +17,11 @@ ceiling): CPU p50 3 ms, p90 5 ms, p99 7 ms (was 15), 0.5 % of alarms over 10 ms 
 killed, ≈ 21 alarms a window (Preview `cf-poll` recreated 09:30, ≈ 500 trains). Production
 unchanged. Since 11:00 `cf-poll` also sends **gap heat** (SPEC §5.8) and the web preview glows
 it, with the install manifest: ≈ 570 trains, 31 heated segments at 11:10 (28 level 1, 3 level
-2), CPU per alarm unchanged (p50 3, p90 4, p99 6 ms over 611 alarms, all ok).
+2), CPU per alarm unchanged (p50 3, p90 4, p99 6 ms over 611 alarms, all ok). With the
+segment guard (recreated, booted 13:42): at 14:54 ≈ 615 trains, 46 heated (25/19/3), none on a
+terminus exit, 52 segments held back (Circle north side and H&C branch, Piccadilly Uxbridge
+branch and Heathrow, District Wimbledon, DLR terminus approaches); CPU p50 3, p90 4, p99 7 ms
+over 3,785 alarms, all ok.
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -115,9 +119,17 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         lines seen at well under their plan (Circle 53 %) glowing end to end; now each line's
         expected gaps are stretched by its **coverage** (arrivals seen / planned, last hour),
         and below 40 % it shows none. `/health` `poll.arrivals`: counts and coverage per line.
+        A fourth: the first stretch out of some termini (Cockfosters, Upminster, Morden,
+        Edgware) glowed all day because TfL lists a leaving train only a station or two out.
+        Now a **segment guard**: each segment counts its own seen and planned (3 h decay) and
+        glows only with ≥ 4 planned and ≥ 40 % seen; `/health` `poll.blind` names the rest.
         Screenshots checked.
   - [ ] Next in Phase 4: station sheet, overlays B5, B1, B2, B3 (B3 needs NR lift credentials
         for its NR half; B4 needs Darwin); heat's EWMA of observed gaps (Phase 2b).
+  - [ ] Heat follow-ups seen on `cf-poll` (Sunday): Circle seen at 62 % and H&C at 132 % with
+        the Circle's north side held back, so shared-track trains may be credited to the wrong
+        line; Piccadilly Turnham Green ↔ Acton Town glows level 3 most of the day (trains run
+        non-stop through Turnham Green). Recheck both on a weekday (Mon 21 Dec).
 - [ ] **Phase 5 – Polish**: TD berths, perf pass, Lighthouse ≥ 90, accessibility audit (incl. the
       step-free view), error/empty states, overnight mode, production deploy.
 - [ ] **Phase 6 – Rail journey planner** (docs/ROUTING.md, SPEC §16). **Do not start until Phase 5
@@ -379,6 +391,11 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
   engineering work and the tracker misses some arrivals; dividing the expected gap by the
   share of the plan seen keeps local gaps visible without lighting whole lines. Cost: a
   line-wide disruption softens its own glow (the dots show it).
+- 2026-12-20 **Gap heat only where the feed is seen** (SPEC §5.8, segment guard): TfL does
+  not list a train leaving a terminus at the first station out, so those segments never see
+  an arrival. Per-segment evidence (seen / planned, 3 h decay) holds such blind spots back
+  without a hand list of termini. A 3 h constant keeps a real stop glowing for hours; the
+  cost is no heat on a segment for its first few planned trains after a restart.
 - 2026-12-20 **A train turning back at its terminus arrived there**: the tracker ended it and
   started a new train without an arrival, so terminus approaches never saw a train.
 - 2026-12-20 **README kept current** (Daniel): the public front page; CLAUDE.md now asks for

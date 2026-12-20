@@ -116,6 +116,21 @@ export interface PollHealth {
   backedOff: string[];
 }
 
+/**
+ * What the last step did, for the log (§4.4): joined with the platform's CPU
+ * time per invocation, it shows which estimates are off.
+ */
+export interface StepLog {
+  kind: 'slice' | 'merge';
+  window: number;
+  /** The budget the window was planned under (µs of estimate). */
+  budget: number;
+  /** Slice: per line, its id, estimate (µs) before the poll, predictions and body length. */
+  lines?: { id: string; est: number; rows: number; bytes: number; ok: boolean }[];
+  /** Merge: trains sent. */
+  trains?: number;
+}
+
 export interface Merged {
   seq: number;
   ts: number;
@@ -163,6 +178,8 @@ export class Poller {
   private gone: number[] = [];
   private stats = emptyStats(-1);
   private last: WindowStats | null = null;
+  /** The last step run, for the log. */
+  lastStep: StepLog | null = null;
 
   private constructor(net: Network, boot: number, tracker: Tracker, budget: Budget) {
     this.net = net;
@@ -227,6 +244,7 @@ export class Poller {
     if (retried) this.fail(now);
     const plan = this.planFor(now);
     const next = plan.steps[0];
+    this.lastStep = null;
     if (!next || next.at > now + EARLY_MS) return null;
     if (next.kind === 'slice') {
       await this.slice(next.lines, fetch, plan.window, now);
@@ -327,7 +345,20 @@ export class Poller {
     window: number,
     now: number,
   ): Promise<void> {
+    const est = lines.map((l) => this.cost(l, this.lines.get(l)?.weight ?? DEFAULT_WEIGHT));
     const results = await Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? '')));
+    this.lastStep = {
+      kind: 'slice',
+      window,
+      budget: this.budget.budget,
+      lines: results.map((f, i) => ({
+        id: this.net.lines[lines[i] ?? -1]?.id ?? '',
+        est: est[i] ?? 0,
+        rows: Array.isArray(f.body) ? f.body.length : 0,
+        bytes: f.bytes,
+        ok: f.ok,
+      })),
+    };
     const st = this.stats;
     st.slices++;
     st.lines += lines.length;
@@ -399,6 +430,7 @@ export class Poller {
     const snap = JSON.stringify(snapshot(trains, { ...at, net: this.net.hash }));
     const delta = JSON.stringify(this.encoder.encode(trains, this.gone, at));
     this.gone = [];
+    this.lastStep = { kind: 'merge', window, budget: this.budget.budget, trains: trains.length };
     if (this.failedAt < window * WINDOW_MS) this.budget = grow(this.budget);
     this.last = this.stats;
     return {

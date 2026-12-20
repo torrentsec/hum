@@ -65,7 +65,14 @@ describe('tflLine (one line per request, retried; SPEC §4.4 rate limits)', () =
     ]);
     const r = await tflLine(undefined, f.deps)('victoria');
     expect(f.urls).toEqual(['https://api.tfl.gov.uk/Line/victoria/Arrivals']);
-    expect(r).toMatchObject({ ok: true, status: 200, cache: 'HIT', tries: 1, error: null });
+    expect(r).toMatchObject({
+      ok: true,
+      status: 200,
+      cache: 'HIT',
+      tries: 1,
+      bytes: 23,
+      error: null,
+    });
     expect(r.body).toEqual([{ lineId: 'victoria' }]);
     expect(r.date).toBe(Math.floor(f.at() / 1000) * 1000);
   });

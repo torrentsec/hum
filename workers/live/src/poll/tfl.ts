@@ -18,6 +18,8 @@ export interface Fetched {
   cache: string | null;
   /** Requests made, retries included. */
   tries: number;
+  /** Length of the last response body (characters). */
+  bytes: number;
   /** For a failure: status, `server`, `x-cache`, `Retry-After` and the start of the body. */
   detail: string | null;
 }
@@ -86,6 +88,7 @@ async function once(
     error,
     cache: null,
     tries,
+    bytes: 0,
     detail: null,
     retry,
     wait: null,
@@ -112,6 +115,7 @@ async function once(
     date: Number.isFinite(date) ? date : null,
     cache,
     tries,
+    bytes: text.length,
   };
   if (!res.ok) {
     const after = h.get('retry-after');

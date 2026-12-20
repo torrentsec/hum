@@ -15,8 +15,25 @@ extra arguments, and API writes to any other project or Worker are blocked.
 
 ## Production
 
-1. Work committed, `pnpm check` green, and a preview looked at for anything a
-   visitor would notice.
+**Production, not previews** (Daniel, 2026-12-20: "always push to production
+instead of this dev link; new code should auto deploy to prod"):
+
+- Every merge to `main` deploys itself: `.github/workflows/deploy.yml` runs after
+  CI passes and uses the same two commands, with the repository secret
+  `CLOUDFLARE_API_TOKEN` (Daniel sets it; README "Deploying"). From GitHub
+  Actions the website is a static upload, so page requests cost no Worker
+  request; from a cloud session it is the `_worker.js` stopgap.
+- Show Daniel work on `https://hum-673.pages.dev`, not a preview link: when a
+  change is ready (committed, `pnpm check` green, reviewed), deploy it to
+  production with the steps below, then open the PR. The merge redeploys the
+  same code.
+- Production polls TfL itself (`POLL` on); Previews do not (one poll loop per
+  account). Make a polling Preview only with production's loop off, and never
+  leave one running.
+
+Steps:
+
+1. Work committed and `pnpm check` green.
 2. Relay: `CLOUDFLARE_API_TOKEN=proxy-injected pnpm --filter @hum/live deploy:prod`
    (on Daniel's machine without the variable). Then `curl <url>/health`.
    Deploy the Worker **before** the web app whenever the wire format changes.

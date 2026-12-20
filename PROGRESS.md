@@ -215,6 +215,13 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
 
 ## Next step
 
+**Production polls TfL itself since 2026-12-20** (Daniel: "can this always push to production
+instead of this dev link. new code should auto deploy to prod"): `POLL` on in production, off
+in Previews (one loop per account), the `cf-poll` Preview deleted. Every merge to main deploys
+production (`.github/workflows/deploy.yml`, after CI) once Daniel adds the repository secret
+`CLOUDFLARE_API_TOKEN` (README "Deploying"). Work is shown on https://hum-673.pages.dev, not on
+preview links. Item 0 below is now about watching production.
+
 0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: alarms a
    window, kills, `poll.window` errors and `split`). Heavy lines already run in parts; if the
    Elizabeth line's first part (its 1.2 MB parse) gets killed at a peak, nothing more can be
@@ -444,6 +451,13 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
 - 2026-12-20 **Station times on the live socket**: the sheet asks over the WebSocket it already
   has; incoming messages count 1/20 of a DO request and need no Worker request, where a GET
   every 30 s per open sheet would have grown both quotas with the audience (review finding).
+- 2026-12-20 **Auto-deploy with GitHub Actions after CI, not Cloudflare's Git integration**: the
+  Pages project `hum` is a direct-upload project and cannot be connected to Git without a new
+  project and a new address; a workflow keeps the address, runs only after CI passes, uses the
+  same pinned commands, and needs one secret (Daniel's). From Actions the website is a static
+  upload (no Worker request per page view), which also ends the `_worker.js` stopgap's cost.
+- 2026-12-20 **Production polls; Previews do not**: one poll loop per account (DO duration and
+  request quotas), and Daniel wants production rather than preview links.
 - 2026-12-20 **Busyness every 10 min, at most one slice of its own a window** (review): a bound
   of one alarm a window (≤ 2.9 k DO requests a day) whatever the budget, with the free plan's
   100 k a day shared by every DO on the account and no weekday peak measured yet; TfL's value
@@ -483,6 +497,11 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
   timetables archived from Phase 3.
 
 ## Needs Daniel (when)
+
+- **Now, once**: the repository secret `CLOUDFLARE_API_TOKEN` (README "Deploying": a custom
+  Cloudflare token with Account · Workers Scripts · Edit and Account · Cloudflare Pages · Edit,
+  pasted under GitHub → Settings → Secrets and variables → Actions). Until then a merge does not
+  deploy by itself; Claude deploys production from the session instead.
 
 - Done 2026-12-20: `TFL_APP_KEY` on the Previews Base (key of "500 Requests per min"). For the
   switch to production he adds the same secret under **Production**. Both subscriptions' keys

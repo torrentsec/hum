@@ -1043,6 +1043,13 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     the timetable), the independent-project notice and the §9 attributions. It
     opens with an invoker command (`command="show-modal"`); the Invoker Commands
     polyfill loads only where the browser lacks them.
+  - **Install** (Phase 4): `manifest.webmanifest` (name Hum, standalone, the map's
+    dark colour) and an original icon (two curving lines and a glowing dot; no
+    ring, no bar), drawn once in `tools/render-icons.mjs`: `icon.svg` (favicon),
+    192 and 512 PNGs, a maskable 512 and the 180 px Apple touch icon. No service
+    worker: a live map has nothing useful to show offline, and the browser's
+    "Add to Home Screen" works without one. The Pages bundle embeds PNGs as
+    base64.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

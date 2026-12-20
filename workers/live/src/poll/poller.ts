@@ -18,6 +18,7 @@ import {
 import {
   afterFailure,
   afterPoll,
+  CEILING,
   coasts,
   grow,
   initialBudget,
@@ -60,18 +61,21 @@ const PRIOR: Readonly<Record<string, number>> = {
 const DEFAULT_WEIGHT = 300;
 
 /**
- * Warm parse + engine time per prediction (µs), measured per line on live
- * `/Line/{id}/Arrivals` responses (2026-12-20): tube 4.7–6.4, DLR 13.6 (no
- * vehicle ids, so larger groups to chain), Overground and Elizabeth line 2.4–2.7.
+ * CPU per prediction (µs) on Cloudflare: a least-squares fit of 742 slices'
+ * `cpuTimeMs` against their lines' predictions (Preview `cf-poll`, 2026-12-20,
+ * with the key): tube 8.6, DLR 14.5 (no vehicle ids, so larger groups to
+ * chain), Overground 4.0, Elizabeth line 4.5. About 1.4× this container's.
  */
 const COST_US: Readonly<Record<string, number>> = {
-  tube: 6,
-  dlr: 14,
-  overground: 3,
-  'elizabeth-line': 3,
+  tube: 9,
+  dlr: 15,
+  overground: 4,
+  'elizabeth-line': 5,
 };
-/** Per line in a slice: its request, its scope and its own groups. */
-const LINE_US = 100;
+/** Per line in a slice: its request, its parse and its scope (fit: 0.26 ms). */
+const LINE_US = 300;
+/** Per slice, whatever its lines (fit: 0.16 ms). */
+const SLICE_US = 200;
 
 /** A checkpoint older than this is not restored (as on the home server, §4.2). */
 export const MAX_CHECKPOINT_AGE_MS = 5 * 60_000;
@@ -114,6 +118,21 @@ export interface PollHealth {
   window: WindowStats | null;
   /** Lines polled less often because they are empty. */
   backedOff: string[];
+}
+
+/**
+ * What the last step did, for the log (§4.4): joined with the platform's CPU
+ * time per invocation, it shows which estimates are off.
+ */
+export interface StepLog {
+  kind: 'slice' | 'merge';
+  window: number;
+  /** The budget the window was planned under (µs of estimate). */
+  budget: number;
+  /** Slice: per line, its id, estimate (µs) before the poll, predictions and body length. */
+  lines?: { id: string; est: number; rows: number; bytes: number; ok: boolean }[];
+  /** Merge: trains sent. */
+  trains?: number;
 }
 
 export interface Merged {
@@ -163,6 +182,8 @@ export class Poller {
   private gone: number[] = [];
   private stats = emptyStats(-1);
   private last: WindowStats | null = null;
+  /** The last step run, for the log. */
+  lastStep: StepLog | null = null;
 
   private constructor(net: Network, boot: number, tracker: Tracker, budget: Budget) {
     this.net = net;
@@ -227,6 +248,7 @@ export class Poller {
     if (retried) this.fail(now);
     const plan = this.planFor(now);
     const next = plan.steps[0];
+    this.lastStep = null;
     if (!next || next.at > now + EARLY_MS) return null;
     if (next.kind === 'slice') {
       await this.slice(next.lines, fetch, plan.window, now);
@@ -283,7 +305,7 @@ export class Poller {
     const due = [...this.lines]
       .filter(([, s]) => s.next <= window)
       .map(([line, s]) => ({ line, weight: this.cost(line, s.weight) }));
-    const groups = pack(due, this.budget.budget);
+    const groups = pack(due, this.budget.budget - SLICE_US);
     const times = sliceTimes(start, now, groups.length);
     const steps: Step[] = groups.map((lines, i) => ({
       kind: 'slice',
@@ -296,20 +318,58 @@ export class Poller {
     return this.plan;
   }
 
-  /** A failed invocation: shrink the budget and split the slices still to run. */
+  /**
+   * A failed invocation: shrink the budget, set aside what may have killed it,
+   * and split the slices still to run. A line that ran out of CPU on its own
+   * cannot be split, so it sits out this window (its trains coast): retried as
+   * it was, it would fail again until the platform gave up on the alarm, ending
+   * the loop. When this poller was just restored (the isolate was reset), what
+   * ran is unknown: every line too heavy to share a slice sits out instead.
+   */
   private fail(now: number): void {
     this.budget = shrink(this.budget);
     this.failedAt = now;
-    const plan = this.plan;
-    if (!plan) return;
-    const left = plan.steps.flatMap((s) => (s.kind === 'slice' ? s.lines : []));
+    const known = this.plan;
+    const plan = this.planFor(now);
+    const out = new Set<number>();
+    const first = plan.steps[0];
+    if (known === plan) {
+      if (first?.kind === 'slice' && first.lines.length === 1) out.add(first.lines[0] ?? -1);
+    } else {
+      for (const step of plan.steps)
+        if (step.kind === 'slice')
+          for (const line of step.lines)
+            if (this.cost(line, this.lines.get(line)?.weight ?? DEFAULT_WEIGHT) > CEILING)
+              out.add(line);
+    }
+    if (out.size > 0) {
+      const f: Fetched = {
+        ok: false,
+        status: 0,
+        receivedAt: now,
+        date: null,
+        body: null,
+        error: 'Killed',
+        cache: null,
+        tries: 0,
+        bytes: 0,
+        detail: null,
+      };
+      this.failed(
+        [...out].map((line) => ({ line, f })),
+        plan.window,
+      );
+    }
+    const left = plan.steps.flatMap((s) =>
+      s.kind === 'slice' ? s.lines.filter((l) => !out.has(l)) : [],
+    );
     const merge = plan.steps.find((s) => s.kind === 'merge');
     const groups = pack(
       left.map((line) => ({
         line,
         weight: this.cost(line, this.lines.get(line)?.weight ?? DEFAULT_WEIGHT),
       })),
-      this.budget.budget,
+      this.budget.budget - SLICE_US,
     );
     const times = sliceTimes(plan.window * WINDOW_MS, now, groups.length);
     plan.steps = groups.map((lines, i): Step => ({ kind: 'slice', at: times[i] ?? now, lines }));
@@ -327,7 +387,20 @@ export class Poller {
     window: number,
     now: number,
   ): Promise<void> {
+    const est = lines.map((l) => this.cost(l, this.lines.get(l)?.weight ?? DEFAULT_WEIGHT));
     const results = await Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? '')));
+    this.lastStep = {
+      kind: 'slice',
+      window,
+      budget: this.budget.budget,
+      lines: results.map((f, i) => ({
+        id: this.net.lines[lines[i] ?? -1]?.id ?? '',
+        est: est[i] ?? 0,
+        rows: Array.isArray(f.body) ? f.body.length : 0,
+        bytes: f.bytes,
+        ok: f.ok,
+      })),
+    };
     const st = this.stats;
     st.slices++;
     st.lines += lines.length;
@@ -399,6 +472,7 @@ export class Poller {
     const snap = JSON.stringify(snapshot(trains, { ...at, net: this.net.hash }));
     const delta = JSON.stringify(this.encoder.encode(trains, this.gone, at));
     this.gone = [];
+    this.lastStep = { kind: 'merge', window, budget: this.budget.budget, trains: trains.length };
     if (this.failedAt < window * WINDOW_MS) this.budget = grow(this.budget);
     this.last = this.stats;
     return {

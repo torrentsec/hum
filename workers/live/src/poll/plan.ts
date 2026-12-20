@@ -12,14 +12,14 @@ export const LAST_SLICE_MS = 26_000;
 export const MERGE_MS = 28_000;
 
 /**
- * Estimated CPU per invocation (µs; a line's estimate is its predictions × its
- * cost per prediction, see poller.ts). The floor puts nearly every line in a
- * slice of its own. The ceiling: live slices took 1.3–1.6× their estimate
- * (garbage collection, several lines' groups), so 4.5 ms of estimate is ≈ 7 ms,
- * leaving a margin under the 10 ms (2026-12-20).
+ * Estimated CPU per invocation (µs on Cloudflare; a line's estimate is its
+ * predictions × its cost per prediction, see poller.ts). The floor puts nearly
+ * every line in a slice of its own. The ceiling: slices took their estimate
+ * plus up to 3 ms for 95 % and 6 ms for 99 % of them (garbage collection;
+ * 742 slices, 2026-12-20), so 4 ms of estimate keeps ≈ 99 % under the 10 ms.
  */
 export const FLOOR = 1_000;
-export const CEILING = 4_500;
+export const CEILING = 4_000;
 const STEP = 500;
 const START_THRESHOLD = 3_000;
 

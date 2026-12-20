@@ -8,9 +8,11 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 the Durable Object polls TfL itself in 10 ms slices, so the live map needs no home server.
 Running on Worker Preview `cf-poll` (`POLL` on) with Daniel's TfL key (`TFL_APP_KEY` on the
 Previews Base, 2026-12-20): every line answers, 0 retries, ≈ 360 trains, ≈ 5,100 predictions a
-window; web preview `https://cf-poll.hum-673.pages.dev` shows them (screenshot checked). CPU per
-alarm p50 4 ms, p90 7 ms, but 4 of 76 slices took 13–22 ms (not killed): tune before production.
-Production unchanged.
+window; web preview `https://cf-poll.hum-673.pages.dev` shows them (screenshot checked). PR #9
+merged 07:46. After it: a step log per alarm, costs fitted on Cloudflare's own CPU times (tube
+8.6 µs a prediction, ≈ 1.4× this container), ceiling 4 ms, and a line killed for CPU sits out its
+window so the loop cannot die. CPU p50 3 ms, p90 6 ms, p99 15 ms; 2 % of alarms over 10 ms (the
+Northern line alone, GC spikes), none killed. Production unchanged.
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -111,9 +113,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 ## Next step
 
-0. **Cloudflare-only** (SPEC §4.4): find which slices overrun 10 ms (log lines and estimate
-   per alarm, join with observability `cpuTimeMs`) and fix the estimates or the ceiling. To
-   restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
+0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: k slices,
+   kills, `poll.window` errors). If kills appear on the Northern line, split a heavy line over
+   two alarms (parse + normalise, then trips + update). To restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
    base secrets reach new Previews only, and an updated Preview's busy DO kept running the old
    code), watch `/health` (`poll.window`: errors, hits, coasted; Workers observability for
    CPU per alarm), publish `node tools/publish-web.mjs cf-poll`, screenshot. Then Daniel decides
@@ -289,6 +291,13 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   13,000 GB-s, so a Preview and production never poll at the same time.
 - 2026-12-20 Previews need `previews.durable_objects.bindings` repeated (not inherited; every
   request threw 1101 without it). Read Worker exceptions with the observability API.
+- 2026-12-20 Slice costs come from Cloudflare, not this container: a least-squares fit of
+  742 alarms' `cpuTimeMs` (observability, joined to the per-step log by requestId). Ceiling
+  4 ms of estimate, because GC adds up to 6 ms for 1 % of slices.
+- 2026-12-20 A single line killed for CPU sits out its window (all over-ceiling lines after a
+  reset): retrying it unchanged would fail until the platform dropped the alarm, ending the loop.
+- 2026-12-20 Updating a Preview did not restart its busy DO (old code kept running): recreate
+  the Preview (delete + create) to roll out a change.
 - 2026-12-20 **TfL 429 from Cloudflare** without a key: one request per line at its plain URL
   (cache hits), 2 retries inside the invocation, and a line that answered last window keeps its
   trains for one failed window. Helped (210 → 255 trains) but half the lines still fail, so
@@ -305,10 +314,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 ## Needs Daniel (when)
 
-- **Now (Cloudflare-only test)**: put the primary key of his TfL subscription "500 Requests per
-  min" on the Worker `hum-live` → Settings → Variables and Secrets → **Previews Base** → Add →
-  Secret `TFL_APP_KEY` (and, for later, the same under **Production**). He showed both keys in a
-  chat screenshot on 2026-12-20: regenerate first. Claude never sets secrets.
+- Done 2026-12-20: `TFL_APP_KEY` on the Previews Base (key of "500 Requests per min"). For the
+  switch to production he adds the same secret under **Production**. Both subscriptions' keys
+  were shown in a chat screenshot: regenerating them is advised. Claude never sets secrets.
 - **Now (before Mon 21 Dec)**: start the interim logger on the OptiPlex
   (`services/ingest/README.md`); optionally put `TFL_APP_KEY` in `services/ingest/.env`
   (api-portal.tfl.gov.uk). Merge PR #2.

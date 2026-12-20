@@ -218,6 +218,8 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const poller = this.poller();
     const retried = (info?.retryCount ?? 0) > 0;
     const merged = await poller.step(Date.now(), tflFetch(this.env.TFL_APP_KEY), retried);
+    // One line per step: joined with the platform's CPU time, it shows which estimates are off.
+    if (poller.lastStep) console.info(JSON.stringify({ step: poller.lastStep, retried }));
     if (merged) {
       const now = Date.now();
       const { health, ts, ...rest } = merged;

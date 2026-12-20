@@ -57,6 +57,7 @@ function tfl(log: string[], fail: ReadonlySet<string> = new Set()) {
       error: ok ? null : 'HTTP 429',
       cache: ok ? 'HIT' : 'MISS',
       tries: ok ? 1 : 3,
+      bytes: ok ? 1_000 : 60,
       detail: ok ? null : '429 server=test',
     };
     return Promise.resolve(out);
@@ -99,11 +100,37 @@ describe('poller', () => {
     expect(log).toHaveLength(19);
     expect(new Set(log).size).toBe(19);
     expect(m.health.window).toMatchObject({ requests: 19, hits: 19, retries: 0, failedLines: [] });
+    // The last step is the merge; the log says what it sent.
+    expect(p.lastStep).toEqual({
+      kind: 'merge',
+      window: W0,
+      budget: FLOOR,
+      trains: m.health.trains,
+    });
     const snap = JSON.parse(m.snap) as { seq: number; ts: number; t: unknown[] };
     expect(snap).toMatchObject({ seq: W0, ts: m.ts });
     expect(snap.t.length).toBeGreaterThan(200);
     expect(m.health).toMatchObject({ mode: 'poll', budget: FLOOR * 2, failures: 0 });
     expect(m.health.window?.lines).toBe(19);
+  });
+
+  it('records each slice for the log: lines, estimates, predictions, body length', async () => {
+    const t = tfl([]);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const at = p.nextAt(start);
+    t.at(at);
+    expect(await p.step(at, t.fetch)).toBeNull();
+    const step = p.lastStep;
+    expect(step).toMatchObject({ kind: 'slice', window: W0, budget: FLOOR });
+    expect(step?.lines?.length).toBeGreaterThan(0);
+    for (const l of step?.lines ?? []) {
+      expect(l.est).toBeGreaterThanOrEqual(100);
+      expect(l).toMatchObject({ bytes: 1_000, ok: true });
+    }
+    // A step with nothing due logs nothing.
+    expect(await p.step(at + 100, t.fetch)).toBeNull();
+    expect(p.lastStep).toBeNull();
   });
 
   it('grows its budget window by window, so fewer, larger slices run', async () => {
@@ -112,7 +139,7 @@ describe('poller', () => {
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const { merged } = await run(p, t, start, 6);
-    expect(merged.map((m) => m.health.budget)).toEqual([2_000, 3_000, 3_500, 4_000, 4_500, 4_500]);
+    expect(merged.map((m) => m.health.budget)).toEqual([2_000, 3_000, 3_500, 4_000, 4_000, 4_000]);
     expect(merged.map((m) => m.seq)).toEqual([W0, W0 + 1, W0 + 2, W0 + 3, W0 + 4, W0 + 5]);
     const slices = merged.map((m) => m.health.window?.slices ?? 0);
     expect(slices[5]).toBeLessThan(slices[0] ?? 0);
@@ -150,6 +177,41 @@ describe('poller', () => {
     now = merged[0]?.ts ?? now;
     const next = await run(p, t, now, 1);
     expect(next.merged[0]?.health.budget).toBe(FLOOR * 2);
+  });
+
+  it('sets aside a line that ran out of CPU on its own, so the retry and the loop go on', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    // The first slice (the heaviest line, alone) is killed; the platform retries the alarm.
+    const at = p.nextAt(start);
+    t.at(at);
+    await p.step(at, t.fetch, true);
+    const { merged } = await run(p, t, at, 1);
+    const w = merged[0]?.health.window;
+    expect(w?.failedLines).toEqual(['elizabeth']);
+    expect(w?.errors).toEqual({ Killed: 1 });
+    expect(log).not.toContain('elizabeth');
+    expect(log).toHaveLength(18);
+  });
+
+  it('after a reset, sets aside every line too heavy to share a slice: what ran is unknown', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    // A poller just created, retried: it never planned the slice that failed.
+    const p = Poller.create(net, start);
+    const at = start + 1_000;
+    t.at(at);
+    await p.step(at, t.fetch, true);
+    const { merged } = await run(p, t, at, 1);
+    const failed = merged[0]?.health.window?.failedLines ?? [];
+    expect(failed).toEqual(expect.arrayContaining(['elizabeth', 'northern', 'central']));
+    expect(failed).not.toContain('victoria');
+    expect(merged[0]?.health.window?.errors).toEqual({ Killed: failed.length });
+    expect(log.filter((id) => failed.includes(id))).toEqual([]);
+    expect(merged[0]?.health.window?.lines).toBe(19 - failed.length);
   });
 
   it("keeps a failed line's trains for a window, then ages them out; others are untouched", async () => {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { loadNetwork, type Network, type Prediction } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
-import { board, PER_PLATFORM, stationOf, type LineBoard } from '../src/poll/board.ts';
+import { board, PER_PLATFORM, STALE_MS, stationOf, type LineBoard } from '../src/poll/board.ts';
 
 const repo = new URL('../../../', import.meta.url);
 const net: Network = loadNetwork(
@@ -93,6 +93,34 @@ describe('station board', () => {
     ];
     const b = board(net, KX, new Map([[line('victoria'), { at: NOW, preds }]]), NOW);
     expect(b.trains.map((t) => t.eta - NOW)).toEqual([MIN, 2 * MIN]);
+  });
+
+  it('keeps the soonest entry of a train named at two platforms, whatever the feed order', () => {
+    const preds = [
+      pred('victoria', KX, NOW + 3 * MIN, { vehicle: '214', platform: 'Southbound - Platform 4' }),
+      pred('victoria', KX, NOW + MIN, { vehicle: '214' }),
+      pred('victoria', KX, NOW + 2 * MIN), // no vehicle id (as on the DLR): never matched
+      pred('victoria', KX, NOW + 2 * MIN),
+    ];
+    const b = board(net, KX, new Map([[line('victoria'), { at: NOW, preds }]]), NOW);
+    expect(b.trains.map((t) => [t.eta - NOW, t.platform])).toEqual([
+      [MIN, 'Westbound - Platform 1'],
+      [2 * MIN, 'Westbound - Platform 1'],
+      [2 * MIN, 'Westbound - Platform 1'],
+    ]);
+  });
+
+  it('does not show a line whose predictions are older than three minutes', () => {
+    const preds = [pred('victoria', KX, NOW + MIN)];
+    const old = new Map([[line('victoria'), { at: NOW - STALE_MS - 1, preds }]]);
+    expect(board(net, KX, old, NOW)).toEqual({
+      id: '940GZZLUKSX',
+      now: NOW,
+      live: false,
+      trains: [],
+    });
+    const recent = new Map([[line('victoria'), { at: NOW - STALE_MS, preds }]]);
+    expect(board(net, KX, recent, NOW).trains).toHaveLength(1);
   });
 
   it('is not live until one of its lines has predictions', () => {

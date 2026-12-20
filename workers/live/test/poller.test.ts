@@ -483,6 +483,20 @@ describe('station board', () => {
     expect(b?.trains.some((t) => t.dest !== null && t.platform !== null)).toBe(true);
     expect(p.board('940GZZNOWHERE', end)).toBeNull();
   });
+
+  it("keeps a line's last predictions while its polls fail, then stops showing them", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { end } = await run(p, tfl([]), start, 1);
+    const before = p.board('940GZZLUCTN', end);
+    expect(before?.trains.length).toBeGreaterThan(0);
+    const failing = tfl([], new Set(['northern']));
+    const { end: later } = await run(p, failing, end, 2);
+    const during = p.board('940GZZLUCTN', later);
+    expect(during?.live).toBe(true);
+    expect(during?.trains.every((t) => t.at === before?.trains[0]?.at)).toBe(true);
+    expect(p.board('940GZZLUCTN', later + 3 * 60_000)?.live).toBe(false);
+  });
 });
 
 describe('warm-up', () => {

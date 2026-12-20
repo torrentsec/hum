@@ -150,5 +150,34 @@ export function corsHeaders(
   return { 'access-control-allow-origin': origin, vary: 'Origin' };
 }
 
-/** `GET /station/:naptan` (§11, station sheet). */
-export const STATION_PREFIX = '/station/';
+/**
+ * The station id in `GET /station/:naptan` (§11, station sheet), or null when
+ * the path is not one: the Worker answers 404 without waking the object.
+ */
+export function stationPath(pathname: string): string | null {
+  return /^\/station\/([0-9A-Za-z]{4,20})$/.exec(pathname)?.[1] ?? null;
+}
+
+/** A socket message, parsed: `resync`, or a station's board asked for by id; else null. */
+export function readClientMessage(
+  message: string,
+): { type: 'resync' } | { type: 'station'; id: string } | null {
+  if (message.length > 256) return null;
+  let msg: unknown;
+  try {
+    msg = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (typeof msg !== 'object' || msg === null) return null;
+  const { type, id } = msg as { type?: unknown; id?: unknown };
+  if (type === 'resync') return { type };
+  if (type === 'station' && typeof id === 'string' && /^[0-9A-Za-z]{4,20}$/.test(id))
+    return { type, id };
+  return null;
+}
+
+/** A station's board for one socket (§11): the object's answer to `{"type":"station","id":…}`. */
+export function stationFrame(board: object): string {
+  return JSON.stringify({ type: 'station', ...board });
+}

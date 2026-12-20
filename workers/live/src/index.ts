@@ -3,7 +3,7 @@
 // changed 2026-12-19), so this Worker serves no static assets.
 
 import type { LiveEnv } from './live-map.ts';
-import { STATION_PREFIX } from './protocol.ts';
+import { stationPath } from './protocol.ts';
 
 export { LiveMap } from './live-map.ts';
 
@@ -12,7 +12,7 @@ const ROUTES = new Set(['/ws', '/snapshot', '/ingest', '/health']);
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    if (!ROUTES.has(url.pathname) && !url.pathname.startsWith(STATION_PREFIX)) {
+    if (!ROUTES.has(url.pathname) && stationPath(url.pathname) === null) {
       return new Response('Not found', { status: 404 });
     }
     if (request.method === 'OPTIONS') {

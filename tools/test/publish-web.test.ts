@@ -31,6 +31,23 @@ describe('publish-web', () => {
     expect(() => bundle([['/font.woff2', '']])).toThrow(/content type/);
   });
 
+  it('serves binary files byte for byte, and refuses a binary file read as text', async () => {
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128);
+    const worker = await load(
+      bundle([
+        ['/icons/icon-192.png', png],
+        ['/manifest.webmanifest', '{"name":"Hum"}'],
+      ]),
+    );
+    const icon = worker.default.fetch(new Request('https://hum.example/icons/icon-192.png'));
+    expect(icon.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await icon.arrayBuffer())).toEqual(png);
+    const manifest = worker.default.fetch(new Request('https://hum.example/manifest.webmanifest'));
+    expect(manifest.headers.get('content-type')).toBe('application/manifest+json');
+    expect(() => bundle([['/icons/x.png', 'text']])).toThrow(/bytes expected/);
+    expect(() => bundle([['/a.html', png]])).toThrow(/text expected/);
+  });
+
   it('serves the embedded files with cache headers', async () => {
     const worker = await load(
       bundle([

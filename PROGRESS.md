@@ -148,7 +148,15 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         usually quiet at this time." with TfL's suggested cut-offs (< 0.4 quiet, < 0.7 busy).
         On `cf-poll` (booted 16:32): 30 requests a window, none failed; 217 stations with
         values by 16:36. A request costs ≈ 0.2 ms CPU (slices of 8–12 alone took 2–4 ms);
-        alarms a window 25 → 27.
+        alarms a window 25 → 27. After the review (no blockers left): the checkpoint keeps
+        values by NaPTAN id with each station's next turn (by index, a rebuilt network could
+        have shown one station another's value); requests fill the lines' slices and at most
+        one slice of their own a window, every 10 min per station (packed freely, the extra
+        alarms had no bound at the budget floor); a station that had data and says it has
+        none waits 15 min, doubling, not a day; a 404 waits a day; crowding requests go after
+        a slice's line requests (six connections); `/health` counts without a date per
+        station; Barbican's busyness is its own, not Farringdon's; the board says `ends`
+        (two stations are called Bethnal Green) and echoes the id asked.
   - [x] Station complexes (Daniel, 2026-12-20: "Liverpool Street shows three different
         stations"; "Farringdon and Barbican is one station for the Elizabeth line, as is
         Moorgate and Liverpool Street"): stops sharing TfL's hub id are one complex (48 with
@@ -436,6 +444,10 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
 - 2026-12-20 **Station times on the live socket**: the sheet asks over the WebSocket it already
   has; incoming messages count 1/20 of a DO request and need no Worker request, where a GET
   every 30 s per open sheet would have grown both quotas with the audience (review finding).
+- 2026-12-20 **Busyness every 10 min, at most one slice of its own a window** (review): a bound
+  of one alarm a window (≤ 2.9 k DO requests a day) whatever the budget, with the free plan's
+  100 k a day shared by every DO on the account and no weekday peak measured yet; TfL's value
+  is ≈ 6–9 min behind anyway, so 10 min loses little.
 - 2026-12-20 **Live busyness polled by the DO, packed into slices**: only what the slices left
   over gave 2–8 requests a window (spare budget in pieces of ≈ 0.2 ms), too few for 260
   stations every 5 min; packing them as 0.3 ms items fills the gaps and adds ≈ 1.5 alarms a

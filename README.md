@@ -30,7 +30,7 @@ transport operator.
   provider). Tram stops list the next trams from the timetable. Tube and
   Elizabeth line stations also say how busy they are now and how busy they
   usually are at that time (an estimate about ten minutes old, checked every
-  five minutes for all of them at once, not per visitor).
+  ten minutes for all of them at once, not per visitor).
 - **One station, one name**: where a station has several stops (Liverpool Street
   has the Tube, the Elizabeth line and the main line station), the map shows one
   name and joins the stops with a soft line, and tapping any of them opens one

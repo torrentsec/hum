@@ -609,6 +609,35 @@ dimmer, labelled "scheduled" in the station sheet). Timetable source:
 log header (`tfl-timetable`, §14.2). If daytime predictions turn up, trams are
 live like the other modes.
 
+✅ Rechecked Sunday 2026-12-20 09:32: still zero predictions, so trams come from
+the timetable (Phase 2, 2026-12-20):
+
+- **Source** ✅: `/Line/tram/Timetable/{stop}?direction=inbound|outbound` from each
+  stop where a tram pattern starts (Beckenham Junction, Church Street, Elmers
+  End, New Addington, Wimbledon). Each answer has, per interval set, the
+  cumulative minutes from the stop to each later stop, and per day type
+  (`Monday to Friday`, `Saturday`, `Sunday`) the departures as local hour and
+  minute (hour 24 and over: after midnight) with their interval set. A stop's
+  timetable also lists trams that only pass it (Church Street: trams from
+  Wimbledon to Elmers End), so a journey whose stops and times lie within
+  another journey's (±1 min) is dropped. Every consecutive stop pair is a
+  network segment (checked at build).
+- **Build**: `pnpm --filter @hum/geo fetch:tram` (raw answers, gitignored), then
+  `build:tram` → `apps/web/public/geo/trams.v1.json`: routes (station indexes
+  and cumulative minutes), departures per day type, the network hash and the
+  fetch date. Refetched with the network.
+- **Where**: in the client, not the DO: no CPU, no requests, and trams show
+  whatever the live feed does. `scheduledTrams(timetable, net, now)` (engine,
+  pure) gives `TrainTuple`s with flag 16: London local time from `now`
+  (`Europe/London`); a departure counts on its own service day (after midnight,
+  the day before's); between two stops linearly by the timetable's minutes, `eta`
+  to the segment's end; a tram holds at its last stop for 1 minute, then goes.
+  None on 25 December (no service). The client recomputes them every 10 s into
+  a store of their own (the live snapshot never removes them) and draws them
+  dimmer (alpha 0.55).
+- **Limits**: a timetable, not live: holiday timetables and disruption are not
+  reflected; the station sheet (Phase 4) labels them "scheduled".
+
 ### 5.7 Required tests (recorded fixtures; see the record-fixture skill)
 
 | Case                                                                | Expectation                                                                                        |

@@ -12,6 +12,7 @@ export {
   type Prediction,
 } from './normalise.ts';
 export { buildTrips, type Stop, type Trip } from './trips.ts';
+export { prepareTravel } from './travel.ts';
 export { locate, type Located, type Locations } from './locate.ts';
 export type { ResolveMemory } from './resolve.ts';
 export {

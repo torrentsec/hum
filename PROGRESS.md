@@ -124,8 +124,19 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         Now a **segment guard**: each segment counts its own seen and planned (3 h decay) and
         glows only with ≥ 4 planned and ≥ 40 % seen; `/health` `poll.blind` names the rest.
         Screenshots checked.
-  - [ ] Next in Phase 4: station sheet, overlays B5, B1, B2, B3 (B3 needs NR lift credentials
-        for its NR half; B4 needs Darwin); heat's EWMA of observed gaps (Phase 2b).
+  - [x] Station sheet (SPEC §11), 2026-12-20: tap a station dot (zoom ≥ 11, nearest within
+        12 px) for a non-modal `<dialog>`: name, lines, next 3 trains per line and platform
+        with destination and minutes, "as of" time; tram stops list scheduled trams from
+        `trams.v1.json` (engine `tramsAt`). Data: `GET /station/:naptan` from the DO, which now
+        keeps each line's latest normalised predictions (no upstream call); refresh 30 s while
+        open and visible. Panel on the right on wide screens; on narrow ones a fixed-height
+        sheet above the credits, the map sliding the station above it; Esc and Close. Checked
+        on `cf-poll` (1280×800 and iPhone 13): King's Cross (11 groups), East Croydon (trams),
+        no console errors. A dark block above the phone sheet was the sheet itself scrolling
+        (headless Chromium); only the times scroll now, under a fixed name and lines.
+  - [ ] Next in Phase 4: overlays B5, B1, B2 (live busyness joins the station sheet), B3 (needs
+        NR lift credentials for its NR half; B4 needs Darwin); heat's EWMA of observed gaps
+        (Phase 2b).
   - [ ] Heat follow-ups seen on `cf-poll` (Sunday): Circle seen at 62 % and H&C at 132 % with
         the Circle's north side held back, so shared-track trains may be credited to the wrong
         line; Piccadilly Turnham Green ↔ Acton Town glows level 3 most of the day (trains run
@@ -391,6 +402,10 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
   engineering work and the tracker misses some arrivals; dividing the expected gap by the
   share of the plan seen keeps local gaps visible without lighting whole lines. Cost: a
   line-wide disruption softens its own glow (the dots show it).
+- 2026-12-20 **Station times from the DO's own predictions**: the poller already holds every
+  line's latest predictions, so a station board is a filter in memory; no per-user upstream
+  call, so TfL requests stay constant. Destinations come from the network's names (the feed's
+  own names can carry brand suffixes); unknown ones read "Check front of train".
 - 2026-12-20 **Gap heat only where the feed is seen** (SPEC §5.8, segment guard): TfL does
   not list a train leaving a terminus at the first station out, so those segments never see
   an arrival. Per-segment evidence (seen / planned, 3 h decay) holds such blind spots back

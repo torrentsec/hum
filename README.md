@@ -25,6 +25,9 @@ transport operator.
 - **Long gaps glow warm**: where the wait since the last train is well above what
   the timetable plans, the line glows amber, then orange, then red. Tube and DLR,
   whose timetables are published. It can be turned off under Lines.
+- **Station times**: zoom in and tap a station for its next trains, per line and
+  platform, from the same live predictions (no extra request to the data
+  provider). Tram stops list the next trams from the timetable.
 - **About**: what the map shows, and the data credits.
 - **Installable**: add it to a phone's home screen or a desktop as an app.
 - Quiet status lines when it matters: the feed is paused, nothing is running

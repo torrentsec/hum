@@ -7,7 +7,14 @@
 import { tramsAt, type TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
-import { boardGroups, readBoard, stationNote, type Board, type BoardGroup } from './board.ts';
+import {
+  boardGroups,
+  busyText,
+  readBoard,
+  stationNote,
+  type Board,
+  type BoardGroup,
+} from './board.ts';
 
 /** A tap this close to a station dot (px) picks it. */
 const HIT_PX = 12;
@@ -96,6 +103,7 @@ export function startStationSheet(
   const linesList = byId('station-lines', HTMLUListElement);
   const boardEl = byId('station-board', HTMLDivElement);
   const note = byId('station-note', HTMLParagraphElement);
+  const busyEl = byId('station-busy', HTMLParagraphElement);
   const index = new Map(net.stations.map((s, i) => [s.id, i]));
   const tram = net.lines.findIndex((l) => l.id === 'tram');
 
@@ -121,6 +129,9 @@ export function startStationSheet(
       boardGroups(net, station, null, calls, now).filter((g) => g.scheduled),
     );
     boardEl.replaceChildren(...groups.map(renderGroup));
+    const busy = busyText(board?.busy ?? null);
+    busyEl.textContent = busy ?? '';
+    busyEl.hidden = busy === null;
     note.textContent = stationNote(
       {
         live: liveLines(),

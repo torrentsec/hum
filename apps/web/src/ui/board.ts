@@ -13,11 +13,21 @@ export interface BoardTrain {
   at: number;
 }
 
+/** How busy a station is (SPEC §13.2): shares of the busiest it has been. */
+export interface Busy {
+  now: number;
+  /** When it was measured (epoch ms). */
+  at: number;
+  /** Usually, at that time on that weekday; null when not known. */
+  usual: number | null;
+}
+
 export interface Board {
   id: string;
   now: number;
   live: boolean;
   trains: BoardTrain[];
+  busy: Busy | null;
 }
 
 export interface BoardRow {
@@ -63,7 +73,31 @@ export function readBoard(body: unknown): Board | null {
     if (!isNum(eta) || !isNum(at)) return null;
     trains.push({ line, platform, dest, eta, at });
   }
-  return { id: b['id'], now: b['now'], live: b['live'], trains };
+  return { id: b['id'], now: b['now'], live: b['live'], trains, busy: readBusy(b['busy']) };
+}
+
+function readBusy(v: unknown): Busy | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const { now, at, usual } = v as Record<string, unknown>;
+  if (!isNum(now) || now < 0 || !isNum(at)) return null;
+  return { now, at, usual: isNum(usual) && usual >= 0 ? usual : null };
+}
+
+/** Words for a share of the station's busiest (TfL's suggested cut-offs, SPEC §13.2). */
+export function busyWord(share: number): 'quiet' | 'busy' | 'very busy' {
+  return share < 0.4 ? 'quiet' : share < 0.7 ? 'busy' : 'very busy';
+}
+
+/** "Busy now; usually quiet at this time.", or null when there is no value. */
+export function busyText(busy: Busy | null): string | null {
+  if (!busy) return null;
+  const now = busyWord(busy.now);
+  const head = `${now.charAt(0).toUpperCase()}${now.slice(1)} now`;
+  if (busy.usual === null) return `${head}.`;
+  const usual = busyWord(busy.usual);
+  return usual === now
+    ? `${head}, as usual at this time.`
+    : `${head}; usually ${usual} at this time.`;
 }
 
 /** "due" under a minute (or a little late), else whole minutes. */
@@ -147,6 +181,7 @@ export function stationNote(s: NoteState, clock: (ms: number) => string): string
     else if (at === null) parts.push('No trains listed right now.');
     else parts.push(`Live predictions as of ${clock(at)}.`);
   }
+  if (s.board?.busy) parts.push(`How busy: an estimate for ${clock(s.board.busy.at)}.`);
   if (s.tram) {
     if (!s.timetable) parts.push('Loading the tram timetable…');
     else if (s.trams) parts.push('Trams are from the timetable.');

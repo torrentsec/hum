@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   asOf,
   boardGroups,
+  busyText,
+  busyWord,
   readBoard,
   stationNote,
   UNKNOWN_DEST,
@@ -37,7 +39,11 @@ const train = (line: string, platform: string | null, dest: string | null, mins:
 describe('readBoard', () => {
   it('reads a /station response and refuses anything else', () => {
     const body = { id: 'S0', now: NOW, live: true, trains: [train('victoria', null, null, 2)] };
-    expect(readBoard(body)).toEqual(body);
+    expect(readBoard(body)).toEqual({ ...body, busy: null });
+    const busy = { now: 0.5, at: NOW - 9 * MIN, usual: 0.3 };
+    expect(readBoard({ ...body, busy })?.busy).toEqual(busy);
+    expect(readBoard({ ...body, busy: { ...busy, usual: null } })?.busy?.usual).toBeNull();
+    expect(readBoard({ ...body, busy: { now: 'lots', at: 1 } })?.busy).toBeNull();
     expect(readBoard(null)).toBeNull();
     expect(readBoard({ ...body, live: 'yes' })).toBeNull();
     expect(
@@ -60,6 +66,7 @@ describe('boardGroups', () => {
     id: 'S0',
     now: NOW,
     live: true,
+    busy: null,
     trains: [
       train('piccadilly', 'Westbound - Platform 2', 'North End', 1),
       train('victoria', 'Southbound - Platform 1', null, 2),
@@ -110,6 +117,7 @@ describe('stationNote', () => {
     id: 'S0',
     now: NOW,
     live: true,
+    busy: null,
     trains: [train('victoria', null, null, 2)],
   };
   const base: NoteState = {
@@ -147,5 +155,43 @@ describe('stationNote', () => {
     expect(
       stationNote({ ...base, tram: true, timetable: true, trams: true, board: live }, clock),
     ).toBe('Live predictions as of @-15000. Trams are from the timetable.');
+  });
+});
+
+describe('busyness words', () => {
+  it("names a share of the station's busiest, with TfL's suggested cut-offs", () => {
+    expect([0, 0.39, 0.4, 0.69, 0.7, 1.3].map(busyWord)).toEqual([
+      'quiet',
+      'quiet',
+      'busy',
+      'busy',
+      'very busy',
+      'very busy',
+    ]);
+  });
+
+  it('says how busy it is now and how busy it usually is', () => {
+    expect(busyText(null)).toBeNull();
+    expect(busyText({ now: 0.5, at: NOW, usual: null })).toBe('Busy now.');
+    expect(busyText({ now: 0.2, at: NOW, usual: 0.3 })).toBe('Quiet now, as usual at this time.');
+    expect(busyText({ now: 0.8, at: NOW, usual: 0.3 })).toBe(
+      'Very busy now; usually quiet at this time.',
+    );
+  });
+
+  it('dates the estimate in the note', () => {
+    const clock = (ms: number) => `@${String(ms - NOW)}`;
+    const board: Board = {
+      id: 'S0',
+      now: NOW,
+      live: true,
+      trains: [],
+      busy: { now: 0.5, at: NOW - 9 * MIN, usual: null },
+    };
+    const note = stationNote(
+      { live: true, tram: false, timetable: false, trams: false, failed: false, board },
+      clock,
+    );
+    expect(note).toBe('No trains listed right now. How busy: an estimate for @-540000.');
   });
 });

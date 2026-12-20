@@ -363,6 +363,12 @@ body {
   color: var(--text);
 }
 
+#station .busy {
+  margin: 0 0 0.6rem;
+  color: #e6edf3;
+  font-size: 13px;
+}
+
 #station .note {
   margin: 0.5rem 0 0;
   color: var(--text);

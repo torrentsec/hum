@@ -112,6 +112,7 @@ live train (§4.3). The interim logger (Q8) is the first piece of `services/inge
 | `GET /ws`               | DO      | WebSocket upgrade; hibernatable                                                                               |
 | `GET /snapshot`         | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                     |
 | `POST /ingest`          | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below |
+| `GET /station/:naptan`  | DO      | next trains at one station from the DO's latest predictions (§11, station sheet); never an upstream call      |
 | `GET /crowding/:naptan` | DO      | live value + typical day curve from the DO's cache, which ingest fills (§13.2); never an upstream call        |
 | `GET /health`           | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)  |
 | everything else         | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time       |
@@ -1113,6 +1114,27 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     worker: a live map has nothing useful to show offline, and the browser's
     "Add to Home Screen" works without one. The Pages bundle embeds PNGs as
     base64.
+  - **Station sheet** (Phase 4, 2026-12-20): tapping or clicking a station dot
+    (they show from zoom 11; the nearest within 12 px wins) opens a non-modal
+    `<dialog>` (a sheet along the bottom on narrow screens, a panel on the right
+    on wide ones; Esc and a Close button; the map stays usable): the station's
+    name, its lines (colour and plain name) and **next trains** per line and
+    platform, the next 3 each with destination and minutes ("due" under 1 min),
+    then "as of" the data's time. Platform names are TfL's plain text
+    ("Westbound - Platform 1"); a destination the network doesn't know reads
+    "Check front of train". Tram stops list the next **scheduled** trams from
+    `trams.v1.json`, labelled "Scheduled" (§5.6), with no request. Crowding (B2,
+    §13.2) joins the same sheet later. The open station is not in the share link.
+    - **Data**: `GET /station/:naptan` → the DO. In poll mode (§4.4) the poller
+      keeps each line's latest normalised predictions (replaced at each answer,
+      kept through a failure; ≈ 10 k objects in all), so the board is a filter
+      over the station's lines: `{ id, now, live, trains: [{ line, platform,
+      dest, eta, at }] }`, `eta` and `at` (the data's receive time) in epoch ms,
+      sorted by `eta`, at most 4 per line and platform, nothing more than 30 s
+      past. `live: false` when the DO has no predictions (push mode, or just
+      started). No upstream call, so the request count to TfL stays constant;
+      the client asks again every 30 s while the sheet is open and the tab
+      visible. CORS as `/snapshot`. Unknown id: 404.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

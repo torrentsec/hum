@@ -129,9 +129,22 @@ work on `/Line/Mode/...`).
 
 ## Headways (gap heatmap prior)
 
-- ❓ `GET /Line/{id}/Timetable/{fromStopPointId}?direction=outbound`:
-  `timetable.routes[].schedules[].periods[]` with `frequency.lowestFrequency` /
-  `highestFrequency` (minutes) per time band. Fetch at build time, not per poll.
+- ✅ `GET /Line/{id}/Timetable/{fromStopPointId}` (2026-12-20, used by
+  `packages/geo` `fetch:headways`): `timetable.routes[]`, each with its own
+  `stationIntervals[]` (`id`, `intervals[]` of `stopId`, `timeToArrival` minutes) and
+  `schedules[]` (`name` such as "Monday - Friday", "Sunday", "Saturdays and Public
+  Holidays"; `knownJourneys[]` of `hour`, `minute`, `intervalId`; hours past 23 for
+  after midnight). Interval ids are per route. Fetch at build time, not per poll.
+  - 404 for `elizabeth` and all six Overground lines: no timetable there.
+  - The pattern's start without a direction (`dir` empty) answers 400: skip it.
+  - A through train is listed again from each start it passes (drop by time at the
+    start and at the last stop).
+  - Circle line from Edgware Road: a train runs round the loop and comes back to
+    Edgware Road, then goes on to Hammersmith. The round-the-loop journey lists the
+    whole run, and the going-on is listed again as its own departure from Edgware
+    Road, 0–7 min after the loop's time back there on weekdays (the loop's later
+    times leave that wait out). Counted twice, the Hammersmith branch shows 12 trains
+    an hour instead of 6.
 
 ## Line status
 

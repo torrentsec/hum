@@ -49,6 +49,12 @@ export function dayTypesOf(name: string): HeadwayDay[] | null {
 
 /** Two journeys at the same stop within this many minutes are the same train. */
 const SAME_TRAIN_MIN = 1;
+/**
+ * How long a train back at the stop it started from may wait there before it
+ * goes on: the Circle line at Edgware Road, 0–7 min on weekdays (timetables of
+ * 2026-12-20; its round-the-loop journey's later times leave the wait out).
+ */
+const LAYOVER_MIN = 8;
 /** A timetable may skip stations (fast trains): the path between two stops is found up to this many segments. */
 const MAX_SKIP = 8;
 /** …and its run time must be at most twice the timetable's minutes, or this many seconds. */
@@ -272,7 +278,8 @@ export function toBase64(data: Uint8Array): string {
 /**
  * Drops journeys that lie within another one from a different start: it passes
  * the first's start when that leaves, and its last stop when that gets there
- * (±1 min). Exact repeats keep one copy.
+ * (±1 min). Exact repeats keep one copy. And drops each listing of a train
+ * going on from the stop it started from (`goingOn`).
  */
 function dedupe(all: readonly Journey[]): Journey[] {
   // Where each journey is at each of its stops (after its first), by line and station.
@@ -285,8 +292,10 @@ function dedupe(all: readonly Journey[]): Journey[] {
       at.set(key, list);
     }
   });
+  const again = goingOn(all);
   const seen = new Set<string>();
-  return all.filter((a) => {
+  return all.filter((a, self) => {
+    if (again.has(self)) return false;
     const id = `${String(a.line)}|${String(a.dep)}|${a.stops.join(',')}|${a.mins.join(',')}`;
     if (seen.has(id)) return false;
     seen.add(id);
@@ -302,4 +311,39 @@ function dedupe(all: readonly Journey[]): Journey[] {
     }
     return true;
   });
+}
+
+/**
+ * A train that comes back to the stop it started from and goes on is listed
+ * twice from there: the Circle line leaves Edgware Road, runs round the loop,
+ * and leaves Edgware Road again for Hammersmith. For each such return, the one
+ * listing from that stop that leaves nearest to it (up to `LAYOVER_MIN` later)
+ * and ends at a stop the train goes on to: the indexes to drop.
+ */
+function goingOn(all: readonly Journey[]): Set<number> {
+  const from = new Map<string, number[]>();
+  all.forEach((j, i) => {
+    const key = `${String(j.line)}:${String(j.start)}`;
+    from.set(key, [...(from.get(key) ?? []), i]);
+  });
+  const drop = new Set<number>();
+  all.forEach((b, bi) => {
+    for (let k = 1; k < b.stops.length; k++) {
+      if (b.stops[k] !== b.start) continue;
+      const back = b.dep + (b.mins[k] ?? NaN);
+      const onward = new Set(b.stops.slice(k + 1));
+      let best = -1;
+      let bestGap = Infinity;
+      for (const ai of from.get(`${String(b.line)}:${String(b.start)}`) ?? []) {
+        const a = all[ai];
+        if (!a || ai === bi || drop.has(ai)) continue;
+        const gap = a.dep - back;
+        if (gap < -SAME_TRAIN_MIN || gap > LAYOVER_MIN) continue;
+        if (!onward.has(a.stops[a.stops.length - 1] ?? -1)) continue;
+        if (Math.abs(gap) < bestGap) [best, bestGap] = [ai, Math.abs(gap)];
+      }
+      if (best >= 0) drop.add(best);
+    }
+  });
+  return drop;
 }

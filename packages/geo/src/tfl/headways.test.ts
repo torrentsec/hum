@@ -165,6 +165,38 @@ describe('buildHeadways', () => {
     expect(report.segments.monThu).toBe(3);
   });
 
+  it('drops the second departure of a train that comes back to its start (the Circle line)', () => {
+    // From B at 10:00 round to D and back through B to A (B again at 10:04), listed
+    // once whole and once as B to A when it goes on, after a wait, at 10:07; and
+    // trains of their own from B at 10:09 and 10:30.
+    const loop = buildHeadways(
+      [
+        answer(
+          'B',
+          [
+            ['C', 1],
+            ['D', 2],
+            ['C', 3],
+            ['B', 4],
+            ['A', 5],
+          ],
+          { Sunday: [[10, 0]] },
+        ),
+        answer('B', [['A', 1]], {
+          Sunday: [
+            [10, 7],
+            [10, 9],
+            [10, 30],
+          ],
+        }),
+      ],
+      net,
+    );
+    expect(loop.report.dropped.sun).toBe(1);
+    expect(tph(loop.days.sun, 5, 6)).toBe(3);
+    expect(tph(loop.days.sun, 1, 6)).toBe(1);
+  });
+
   it('reports unknown day types and stops', () => {
     expect(report.unknownDays).toEqual(['Christmas Day']);
     expect(report.unknownStops).toEqual(['X']);

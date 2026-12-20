@@ -156,10 +156,10 @@ describe('station board', () => {
     for (const asked of [LVT, LL, SHENFIELD_END]) {
       const b = board(net, asked, lines, NOW);
       expect(b.id).toBe('940GZZLULVT');
-      expect(b.trains.map((t) => [t.line, t.stop, t.eta - NOW])).toEqual([
-        ['elizabeth', '910GLIVSTLL', MIN],
-        ['central', '940GZZLULVT', 2 * MIN],
-        ['weaver', '910GLIVST', 3 * MIN],
+      expect(b.trains.map((t) => [t.line, t.eta - NOW])).toEqual([
+        ['elizabeth', MIN],
+        ['central', 2 * MIN],
+        ['weaver', 3 * MIN],
       ]);
       // Destinations by the complex's name, not "London Liverpool Street".
       expect(b.trains[2]?.dest).toBe('Liverpool Street');

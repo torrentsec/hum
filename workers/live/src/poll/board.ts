@@ -13,8 +13,6 @@ export interface LineBoard {
 
 export interface BoardTrain {
   line: string;
-  /** The stop's NaPTAN id: a complex has several (§11). */
-  stop: string;
   /** TfL's platform name, plain text ("Westbound - Platform 1"), or null. */
   platform: string | null;
   /** Destination station's name, or null when the network doesn't know it. */
@@ -86,9 +84,8 @@ export function board(
       if (!stops.has(p.station) || p.eta < now - PAST_MS) continue;
       // A destination by its complex's name: "Liverpool Street", not "London Liverpool Street".
       const dest = p.dest === null ? null : (complexOf(net.stations, p.dest)?.name ?? null);
-      const stop = net.stations[p.station]?.id ?? '';
       all.push({
-        t: { line: id, stop, platform: p.platform, dest, eta: p.eta, at: lb.at },
+        t: { line: id, platform: p.platform, dest, eta: p.eta, at: lb.at },
         vehicle: p.vehicle,
       });
     }
@@ -104,7 +101,9 @@ export function board(
       if (seen.has(v)) continue;
       seen.add(v);
     }
-    const key = `${t.line}|${t.stop}|${t.platform ?? ''}`;
+    // Per platform name across the stops: the feed lists Liverpool Street's
+    // Elizabeth line platforms A and B under two of its stops.
+    const key = `${t.line}|${t.platform ?? ''}`;
     const n = count.get(key) ?? 0;
     if (n >= PER_PLATFORM) continue;
     count.set(key, n + 1);

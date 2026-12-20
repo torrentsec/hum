@@ -1,0 +1,99 @@
+# Production deploy (Daniel, 2026-12-20: "new code should auto deploy to prod").
+# After CI passes on a push to main, deploys the Worker `hum-live` and the
+# Pages project `hum`, and nothing else (CLAUDE.md "Hard constraints"), with
+# the same pinned commands Claude uses. Needs one repository secret,
+# CLOUDFLARE_API_TOKEN: a Cloudflare API token with Account · Workers Scripts ·
+# Edit and Account · Cloudflare Pages · Edit, for Daniel's account only
+# (README, "Deploying"). Without it the job says so and deploys nothing.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer merge waits for the running one, never cuts it short.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: production
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+    steps:
+      - name: Token
+        id: token
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::No CLOUDFLARE_API_TOKEN secret, so production was not deployed (README, Deploying)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The account id and workers.dev subdomain stay out of this public log.
+      - name: Account
+        if: steps.token.outputs.ready == 'true'
+        run: |
+          api=https://api.cloudflare.com/client/v4
+          id=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/accounts" |
+            jq -r '.result | if length == 1 then .[0].id else empty end')
+          if [ -z "$id" ]; then
+            echo "::error::The token must reach exactly one Cloudflare account."
+            exit 1
+          fi
+          echo "::add-mask::$id"
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$api/accounts/$id/workers/subdomain" | jq -r '.result.subdomain')
+          echo "::add-mask::$sub"
+          echo "CLOUDFLARE_ACCOUNT_ID=$id" >> "$GITHUB_ENV"
+          echo "LIVE_HEALTH=https://hum-live.$sub.workers.dev/health" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        if: steps.token.outputs.ready == 'true'
+        with:
+          # The commit CI passed on, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: pnpm/action-setup@v4
+        if: steps.token.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v5
+        if: steps.token.outputs.ready == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - if: steps.token.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Worker hum-live
+        if: steps.token.outputs.ready == 'true'
+        run: pnpm --filter @hum/live deploy:prod
+
+      - name: Website (Pages project hum)
+        if: steps.token.outputs.ready == 'true'
+        run: pnpm --filter @hum/web publish:prod
+
+      - name: Smoke test
+        if: steps.token.outputs.ready == 'true'
+        run: |
+          live=$(curl -s -o /dev/null -w '%{http_code}' "$LIVE_HEALTH")
+          web=$(curl -s -o /dev/null -w '%{http_code}' https://hum-673.pages.dev/)
+          echo "Worker /health: HTTP $live; website: HTTP $web"
+          [ "$live" = 200 ] && [ "$web" = 200 ]

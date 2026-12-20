@@ -9,14 +9,17 @@
 // 1. Builds apps/web with VITE_LIVE_URL set to the matching hum-live Worker
 //    (production: hum-live, preview <b>: <b>-hum-live), looking up the account's
 //    workers.dev subdomain so that it never lands in this public repo.
-// 2. Bundles dist/ into one Pages `_worker.js` with every file embedded.
-//    Stopgap: a cloud session's proxy replaces the Authorization header that
-//    Pages' asset-upload JWT needs, so `wrangler pages deploy` cannot upload
-//    assets from there. The cost: every page request runs a Worker and counts
-//    against the account's free 100k requests a day (shared with Daniel's other
-//    Workers). From a normal machine, or with the project connected to Git,
-//    static files are served without that cost.
-// 3. Creates the deployment with the Pages direct-upload API.
+// 2. In GitHub Actions (the production deploy on every merge to main,
+//    .github/workflows/deploy.yml): uploads dist/ as static files with
+//    Wrangler, so Pages serves them itself (with `_headers`) and page requests
+//    cost no Worker request.
+// 3. Elsewhere (a cloud session): bundles dist/ into one Pages `_worker.js`
+//    with every file embedded, and creates the deployment with the Pages
+//    direct-upload API. Stopgap: a cloud session's proxy replaces the
+//    Authorization header that Pages' asset-upload JWT needs, so Wrangler
+//    cannot upload assets from there. The cost: every page request runs a
+//    Worker and counts against the account's free 100k requests a day, until
+//    the next deploy from GitHub Actions.
 //
 // Needs CLOUDFLARE_ACCOUNT_ID. Auth: CLOUDFLARE_API_TOKEN, or the session proxy.
 import { spawnSync } from 'node:child_process';
@@ -47,6 +50,12 @@ export const TYPES = {
 
 /** Extensions read as bytes and embedded as base64 (the app icons). */
 export const BINARY = new Set(['png']);
+
+/** Pages' own config files: read by Pages on a static upload, never served. */
+export const PAGES_CONFIG = new Set(['/_headers', '/_redirects']);
+
+/** Pages serves the files itself here: GitHub Actions is outside the session proxy. */
+const STATIC = process.env['GITHUB_ACTIONS'] === 'true';
 
 /** @param {string} branch */
 export function checkBranch(branch) {
@@ -184,13 +193,26 @@ async function publish(branch) {
   });
 
   const dist = join(web, 'dist');
+  if (STATIC) {
+    // Project and branch are pinned as above; Wrangler comes from workers/live.
+    const args = ['pages', 'deploy', dist, '--project-name', PROJECT, '--branch', branch];
+    args.push('--commit-hash', commit, `--commit-dirty=${String(dirty)}`);
+    run('pnpm', ['--filter', '@hum/live', 'exec', 'wrangler', ...args], {
+      cwd: repo,
+      stdio: 'inherit',
+    });
+    return;
+  }
   /** @type {Array<[string, string | Uint8Array]>} */
-  const files = walk(dist).map((p) => [
-    '/' + relative(dist, p).split(sep).join('/'),
-    BINARY.has(p.split('.').pop() ?? '')
-      ? new Uint8Array(readFileSync(p))
-      : readFileSync(p, 'utf8'),
-  ]);
+  const files = walk(dist)
+    .map((p) => '/' + relative(dist, p).split(sep).join('/'))
+    .filter((path) => !PAGES_CONFIG.has(path))
+    .map((path) => [
+      path,
+      BINARY.has(path.split('.').pop() ?? '')
+        ? new Uint8Array(readFileSync(join(dist, path)))
+        : readFileSync(join(dist, path), 'utf8'),
+    ]);
   const source = bundle(files);
   const gz = gzipSync(source).length;
   if (gz > MAX_GZIP_BYTES)

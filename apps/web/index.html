@@ -7,6 +7,9 @@
     <meta name="theme-color" content="#0b0e13" />
     <meta name="description" content="A calm live map of the trains moving across London." />
     <title>Hum</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   </head>
   <body>
     <main id="map" aria-label="Map of London's rail lines"></main>
@@ -24,6 +27,13 @@
         <h2 id="lines-title">Lines</h2>
         <button type="button" popovertarget="lines-panel" popovertargetaction="hide">Close</button>
       </div>
+      <p class="option">
+        <label>
+          <input type="checkbox" id="heat-toggle" checked />
+          <span class="bar heat-key" aria-hidden="true"></span>
+          Long gaps glow warm
+        </label>
+      </p>
       <p class="bulk">
         <button type="button" id="lines-all">Show all</button>
         <button type="button" id="lines-none">Hide all</button>
@@ -51,6 +61,12 @@
       <p>
         Lines lets you hide and show lines. The address in your browser keeps the view and the lines
         you chose, so you can share it.
+      </p>
+      <p>
+        Where the gap since the last train is well above what the timetable plans, the line glows
+        warm: amber, then orange, then red as the wait grows. This covers the tube and the DLR,
+        whose timetables are published; stretches the live data does not show stay dark. You can
+        turn it off under Lines.
       </p>
       <p>
         Hum is an independent project, not affiliated with or endorsed by any transport operator.

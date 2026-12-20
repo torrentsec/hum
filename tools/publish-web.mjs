@@ -42,7 +42,11 @@ export const TYPES = {
   svg: 'image/svg+xml',
   txt: 'text/plain; charset=utf-8',
   webmanifest: 'application/manifest+json',
+  png: 'image/png',
 };
+
+/** Extensions read as bytes and embedded as base64 (the app icons). */
+export const BINARY = new Set(['png']);
 
 /** @param {string} branch */
 export function checkBranch(branch) {
@@ -67,16 +71,25 @@ export function liveUrl(branch, subdomain) {
 /**
  * One Pages `_worker.js` that serves the given files. Paths start with `/`.
  * Hashed files under /assets/ are immutable; the rest revalidate after a minute.
- * @param {Array<[string, string]>} files [path, text]
+ * Binary files (BINARY) are embedded as base64 and decoded once when the Worker starts.
+ * @param {Array<[string, string | Uint8Array]>} files [path, text or bytes]
  */
 export function bundle(files) {
-  const entries = files.map(([path, text]) => {
+  const entries = files.map(([path, content]) => {
     const ext = path.split('.').pop() ?? '';
     const type = TYPES[ext];
-    if (!type) throw new Error(`no content type for ${path} (add it to TYPES if it is text)`);
-    return JSON.stringify([path, [text, type, path.startsWith('/assets/')]]);
+    if (!type) throw new Error(`no content type for ${path} (add it to TYPES)`);
+    const binary = BINARY.has(ext);
+    if (binary !== content instanceof Uint8Array) {
+      throw new Error(`${path}: ${binary ? 'bytes' : 'text'} expected`);
+    }
+    const body = content instanceof Uint8Array ? Buffer.from(content).toString('base64') : content;
+    return JSON.stringify([path, [body, type, path.startsWith('/assets/'), binary]]);
   });
   return `const FILES = new Map([\n${entries.join(',\n')}\n]);
+for (const hit of FILES.values()) {
+  if (hit[3]) hit[0] = Uint8Array.from(atob(hit[0]), (c) => c.charCodeAt(0));
+}
 export default {
   fetch(request) {
     const path = new URL(request.url).pathname;
@@ -171,10 +184,12 @@ async function publish(branch) {
   });
 
   const dist = join(web, 'dist');
-  /** @type {Array<[string, string]>} */
+  /** @type {Array<[string, string | Uint8Array]>} */
   const files = walk(dist).map((p) => [
     '/' + relative(dist, p).split(sep).join('/'),
-    readFileSync(p, 'utf8'),
+    BINARY.has(p.split('.').pop() ?? '')
+      ? new Uint8Array(readFileSync(p))
+      : readFileSync(p, 'utf8'),
   ]);
   const source = bundle(files);
   const gz = gzipSync(source).length;

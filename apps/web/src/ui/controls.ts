@@ -39,6 +39,32 @@ export function lightDismiss(dialog: HTMLDialogElement): void {
   });
 }
 
+/** Where the long-gap checkbox is remembered on this device: "off" or nothing. */
+const HEAT_KEY = 'hum.heat';
+
+/**
+ * The Lines panel's "Long gaps glow warm" checkbox (SPEC §5.8): on unless it
+ * was turned off on this device. A preference, not part of a shared link.
+ */
+export function startHeatToggle(onChange: (on: boolean) => void): void {
+  const box = byId('heat-toggle', HTMLInputElement);
+  try {
+    box.checked = localStorage.getItem(HEAT_KEY) !== 'off';
+  } catch {
+    // Storage can be blocked (private modes): the default stands.
+  }
+  onChange(box.checked);
+  box.addEventListener('change', () => {
+    try {
+      if (box.checked) localStorage.removeItem(HEAT_KEY);
+      else localStorage.setItem(HEAT_KEY, 'off');
+    } catch {
+      // Not remembered, but still applied.
+    }
+    onChange(box.checked);
+  });
+}
+
 /**
  * Fills the Lines panel and starts the filter from the URL. Returns the shown
  * mask (one byte per line) that the live layer reads every frame; `onHidden`

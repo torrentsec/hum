@@ -203,7 +203,8 @@ body {
   border-top: 1px solid var(--edge);
 }
 
-#lines-list label {
+#lines-list label,
+.option label {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -211,7 +212,8 @@ body {
   cursor: pointer;
 }
 
-#lines-list input {
+#lines-list input,
+.option input {
   margin: 0;
   accent-color: #7aa2c9;
 }
@@ -226,12 +228,25 @@ body {
 }
 
 /* Unticked: the stroke and name fade, as the line does on the map. */
-#lines-list label:has(input:not(:checked)) {
+#lines-list label:has(input:not(:checked)),
+.option label:has(input:not(:checked)) {
   color: var(--text);
 }
 
-#lines-list label:has(input:not(:checked)) .bar {
+#lines-list label:has(input:not(:checked)) .bar,
+.option label:has(input:not(:checked)) .bar {
   opacity: 0.25;
+}
+
+/* Above the lines: the long-gap glow (SPEC §5.8), its stroke amber to red. */
+.option {
+  margin: 0 0 0.6rem;
+  padding-block-end: 0.35rem;
+  border-bottom: 1px solid var(--edge);
+}
+
+.heat-key {
+  background: linear-gradient(90deg, #f2b84b, #f2843a, #e5484d);
 }
 
 @media (pointer: coarse) {
@@ -240,7 +255,8 @@ body {
     padding-inline: 1rem;
   }
 
-  #lines-list label {
+  #lines-list label,
+  .option label {
     min-block-size: 2.75rem;
   }
 }

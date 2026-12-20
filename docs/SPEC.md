@@ -675,6 +675,69 @@ ending at N keep the last arrival time. `gap = now − lastArrival`.
 `ratio = gap / expected` → level 1 at ≥ 1.5, 2 at ≥ 2, 3 at ≥ 3. Suppressed when the
 line has no service in that band (night) or < 3 trains are on the line.
 
+**As built in the Durable Object (2026-12-20, Cloudflare-only, §4.4).** First cut,
+the timetable prior alone; the learned EWMA waits for Phase 2b (it needs the
+`headway` table, and the free plan's 100k row writes a day mean batching it):
+
+- Each `Arrival` carries `seg`, the segment the train just completed (the
+  segment ending at the station). The DO keeps `last[seg]` in memory. A segment
+  with no arrival since the object started counts from the first window its line
+  answered in, so a restart never shows a fake gap.
+- **Expected headway**: `headways.v1.json` (built like the trams, §5.6): from
+  `/Line/{id}/Timetable/{start}` for every pattern start and its direction, each
+  known journey is run along its `stationIntervals`; trains passing each directed
+  segment are counted per day type (Mon–Thu, Fri, Sat, Sun) and London hour
+  (04:00–03:59). Journeys another start's timetable already lists (through
+  trains, ±1 min at the shared stop) are dropped, as for trams. `expected =
+3600 / trains per hour`; no trains that hour (or a segment the timetables
+  never pass) means no heat. Bundled with the Worker (≈ 1,200 segments × 4 day
+  types × 24 hours, one byte each).
+- **Level** needs both the ratio and an absolute excess, so a 3-minute gap on a
+  2-minute line stays calm: level 1 at ratio ≥ 1.5 and `gap − expected` ≥ 2 min,
+  2 at ≥ 2 and ≥ 4 min, 3 at ≥ 3 and ≥ 8 min.
+- **Line calibration** (2026-12-20): the timetable knows nothing of engineering
+  work, and the tracker can miss arrivals (a train that leaves the feed). On the
+  Preview one Sunday, most lines' recorded arrivals were 80–113 % of the
+  timetable's, the Circle line's 53 %: it glowed end to end. So each line's
+  **coverage** `c` = arrivals recorded / arrivals planned (Σ segments in their span
+  of trains per hour, while the line is fresh), over the last 60 min in 5-min
+  buckets, counted from its first answer. With ≥ 10 planned arrivals, `expected`
+  is divided by `min(1, c)`: a line running (or seen) at half strength glows only
+  where a gap is long by its own present standard; never stricter than the
+  timetable. Below `c` = 0.4 the line shows no heat: too little is seen to tell a
+  gap in the service from a gap in the data. `/health` `poll.arrivals.cover`
+  gives `c` per line. The cost: a disruption across a whole line lowers `c` and
+  with it the glow; heat shows local gaps, the line's dots (and Phase 4 line
+  status) the rest.
+- **Segment guard** (2026-12-20): the feed has blind spots. ✅ TfL lists a train
+  leaving a terminus only once it is a station or two out (Piccadilly at
+  Cockfosters: no westbound prediction at Oakwood at all), so the tracker never
+  sees a train complete the first segments out, and they glowed all day. Each
+  segment counts its own arrivals seen and planned (planned only while its line
+  is fresh), both decaying with a 3-hour time constant; it glows only once it
+  has ≥ 4 planned and has seen ≥ 40 % of them. A blind spot sits near 0 %. A
+  real stop on a well-seen segment drops it below 40 % only after about 2¾ hours
+  on a line watched all day (e^(−t/3 h) < 0.4; about 1¾ hours when only two
+  hours were watched), by when the line status says more. The cost: after a
+  restart, no heat on a segment until 4 of its trains were planned and seen (8
+  min at 30 an hour, 40 min at 6), and none on segments under 1⅓ an hour.
+  `/health poll.blind` lists the segments held back.
+- **Suppressed** for a line with < 3 trains on it, and for a line whose data is
+  not fresh this window (TfL failed or it coasted): no new arrivals would read as
+  a gap. Trams (timetable only, §5.6) never get gap heat.
+- Computed at each window's merge. The snapshot and every delta carry the whole
+  current list `[[seg, level], …]` (a few hundred pairs at most); a client
+  replaces its list with each message's.
+- **Client**: a warm glow under the line core on heated segments (amber, orange,
+  red by level), following the line filter; a "Long gaps glow warm" checkbox in
+  the Lines panel, on by default. About explains it: "the gap since the last
+  train is well above what the timetable plans".
+  - As built: one feature per line and track geometry at the higher level of its
+    two directions (one glow drawn twice would look hotter); pairs that name no
+    segment or a level outside 1–3 are dropped. A paused or mismatched feed shows
+    no heat: an old gap is not news. The checkbox is a preference kept on the
+    device (`localStorage`), not part of a shared link.
+
 **NR delay.** Segment heat from the max `delaySec` of trains on or recently past the
 segment (10 min decay): level 1 at ≥ 3 min, 2 at ≥ 8 min, 3 at ≥ 15 min.
 
@@ -1043,6 +1106,13 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     the timetable), the independent-project notice and the §9 attributions. It
     opens with an invoker command (`command="show-modal"`); the Invoker Commands
     polyfill loads only where the browser lacks them.
+  - **Install** (Phase 4): `manifest.webmanifest` (name Hum, standalone, the map's
+    dark colour) and an original icon (two curving lines and a glowing dot; no
+    ring, no bar), drawn once in `tools/render-icons.mjs`: `icon.svg` (favicon),
+    192 and 512 PNGs, a maskable 512 and the 180 px Apple touch icon. No service
+    worker: a live map has nothing useful to show offline, and the browser's
+    "Add to Home Screen" works without one. The Pages bundle embeds PNGs as
+    base64.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

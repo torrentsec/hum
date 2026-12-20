@@ -54,6 +54,8 @@ export interface Arrival {
   train: number;
   line: number;
   station: number;
+  /** The segment the train just completed: it ends at `station`. */
+  seg: number;
   /** Epoch ms, interpolated when the train passed it between polls. */
   at: number;
 }
@@ -295,6 +297,7 @@ export class Tracker {
 
     for (const [loc, { train, rel }] of matched) {
       if (rel.kind === 'reverse') {
+        this.turnedBack(train, now, sinceFor(train.line), arrivals);
         this.end(train, gone);
         this.add(loc);
       } else {
@@ -467,6 +470,8 @@ export class Tracker {
         train: train.id,
         line: train.line,
         station: s.from,
+        // The path starts after the train's own segment, so each step completes the one before.
+        seg: i === 0 ? train.seg : (path[i - 1] ?? train.seg),
         at: Math.round(t0 + (t1 - t0) * share),
       });
       done += runs[i] ?? 0;
@@ -487,10 +492,7 @@ export class Tracker {
       return;
     }
     const to = this.net.segments[train.seg]?.to;
-    const terminus =
-      to !== undefined &&
-      (this.net.ends[train.line]?.has(to) === true ||
-        (train.dest !== null && sameStop(this.net, to, train.dest)));
+    const terminus = to !== undefined && this.endsAt(train, to);
     const near =
       train.fraction >= 1 || (train.arrive !== null && train.arrive - now <= DWELL_NEAR_MS);
     if (terminus && near) {
@@ -498,6 +500,7 @@ export class Tracker {
         train: train.id,
         line: train.line,
         station: to,
+        seg: train.seg,
         at: Math.min(Math.max(train.arrive ?? now, since), now),
       });
       train.fraction = 1;
@@ -524,6 +527,32 @@ export class Tracker {
         train.eta = pos.eta;
       }
     }
+  }
+
+  /** Whether `train` ends its run at `station`: the end of its line, or where it is bound. */
+  private endsAt(train: Train, station: number): boolean {
+    return (
+      this.net.ends[train.line]?.has(station) === true ||
+      (train.dest !== null && sameStop(this.net, station, train.dest))
+    );
+  }
+
+  /**
+   * A train now listed the other way along its segment turned back at the
+   * station ahead: it arrived there first, if that is where it was bound or the
+   * end of its line (anywhere else, a flip is noise, not a run). A train held at
+   * the platform already has its arrival.
+   */
+  private turnedBack(train: Train, now: number, since: number, arrivals: Arrival[]): void {
+    const to = this.net.segments[train.seg]?.to;
+    if (to === undefined || train.dwellSince !== null || !this.endsAt(train, to)) return;
+    arrivals.push({
+      train: train.id,
+      line: train.line,
+      station: to,
+      seg: train.seg,
+      at: Math.min(Math.max(train.arrive ?? now, since), now),
+    });
   }
 
   /** A trip leaving a terminus releases the train held there longest (FIFO). */

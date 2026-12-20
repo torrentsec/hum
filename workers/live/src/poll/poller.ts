@@ -8,10 +8,12 @@ import {
   clockOffset,
   DeltaEncoder,
   emptyDropped,
+  GapHeat,
   normalise,
   project,
   snapshot,
   Tracker,
+  type Headways,
   type Network,
   type Prediction,
   type TrackerState,
@@ -147,6 +149,15 @@ export interface PollHealth {
   window: WindowStats | null;
   /** Lines polled less often because they are empty. */
   backedOff: string[];
+  /** Segments glowing at the last merge, per level 1–3 (§5.8); null without headways. */
+  heat: [number, number, number] | null;
+  /**
+   * Arrivals the tracker recorded per line since `since` (this poller's start):
+   * against the timetable's trains, how much of each line heat can see.
+   */
+  arrivals: { since: number; byLine: Record<string, number>; cover: Record<string, number> };
+  /** Segments held back from heat because the feed is not seen to cover them (§5.8, segment guard). */
+  blind: string[];
 }
 
 /**
@@ -219,14 +230,28 @@ export class Poller {
   private gone: number[] = [];
   private stats = emptyStats(-1);
   private last: WindowStats | null = null;
+  /** Long gaps (§5.8); null when the headways are not for this network. */
+  private readonly heat: GapHeat | null;
+  private heated: [number, number, number] | null = null;
+  private readonly arrivedByLine = new Map<number, number>();
+  /** Each line's coverage at the last merge (§5.8, line calibration), rounded. */
+  private cover: Record<string, number> = {};
   /** The last step run, for the log. */
   lastStep: StepLog | null = null;
 
-  private constructor(net: Network, boot: number, tracker: Tracker, budget: Budget) {
+  private constructor(
+    net: Network,
+    boot: number,
+    tracker: Tracker,
+    budget: Budget,
+    hw: Headways | null,
+    guard: boolean,
+  ) {
     this.net = net;
     this.boot = boot;
     this.tracker = tracker;
     this.budget = budget;
+    this.heat = hw ? new GapHeat(net, hw, guard) : null;
     net.lines.forEach((l, i) => {
       if (MODES.has(l.mode))
         this.lines.set(i, { weight: PRIOR[l.id] ?? DEFAULT_WEIGHT, empty: 0, next: 0, ok: -1 });
@@ -236,8 +261,16 @@ export class Poller {
   /**
    * A poller, from a checkpoint when it is recent and for this network build
    * (the budget then restarts from the floor, keeping what it learned in `ssthresh`).
+   * Gap heat starts afresh either way: a gap counts only from the first answer seen.
    */
-  static create(net: Network, now: number, saved: unknown = null): Poller {
+  static create(
+    net: Network,
+    now: number,
+    saved: unknown = null,
+    hw: Headways | null = null,
+    /** The segment guard (§5.8); tests turn it off to look at plain gaps. */
+    guard = true,
+  ): Poller {
     const c = saved as Partial<Checkpoint> | null;
     const fresh =
       c !== null &&
@@ -246,13 +279,13 @@ export class Poller {
       typeof c.at === 'number' &&
       now - c.at < MAX_CHECKPOINT_AGE_MS &&
       now >= c.at;
-    if (!fresh) return new Poller(net, now, new Tracker(net), initialBudget());
+    if (!fresh) return new Poller(net, now, new Tracker(net), initialBudget(), hw, guard);
     const b = c.budget;
     const budget =
       b && typeof b.ssthresh === 'number' && typeof b.failures === 'number'
         ? { ...initialBudget(), ssthresh: b.ssthresh, failures: b.failures }
         : initialBudget();
-    const p = new Poller(net, now, Tracker.restore(net, c.tracker), budget);
+    const p = new Poller(net, now, Tracker.restore(net, c.tracker), budget, hw, guard);
     for (const e of Array.isArray(c.lines) ? c.lines : []) {
       const [line, s] = Array.isArray(e) ? e : [];
       const known = typeof line === 'number' ? p.lines.get(line) : undefined;
@@ -332,6 +365,20 @@ export class Poller {
       backedOff: [...this.lines]
         .filter(([, s]) => s.empty > 0)
         .map(([l]) => this.net.lines[l]?.id ?? ''),
+      heat: this.heated,
+      arrivals: {
+        since: this.boot,
+        byLine: Object.fromEntries(
+          [...this.arrivedByLine].map(([l, n]) => [this.net.lines[l]?.id ?? String(l), n]),
+        ),
+        cover: this.cover,
+      },
+      blind: (this.heat?.blind() ?? []).map((i) => {
+        const seg = this.net.segments[i];
+        if (!seg) return String(i);
+        const name = (st: number) => this.net.stations[st]?.name ?? String(st);
+        return `${this.net.lines[seg.line]?.id ?? ''} ${name(seg.from)}>${name(seg.to)}`;
+      }),
     };
   }
 
@@ -563,6 +610,12 @@ export class Poller {
     const scope = new Set(lines.map(({ line }) => line));
     const r = this.tracker.update(trips, receivedAt, scope);
     this.gone.push(...r.gone);
+    if (this.heat) {
+      for (const line of scope) this.heat.answered(line, receivedAt);
+      this.heat.arrived(r.arrivals);
+    }
+    for (const a of r.arrivals)
+      this.arrivedByLine.set(a.line, (this.arrivedByLine.get(a.line) ?? 0) + 1);
     const trains = new Map<number, number>();
     for (const t of r.trains)
       if (scope.has(t.line)) trains.set(t.line, (trains.get(t.line) ?? 0) + 1);
@@ -600,7 +653,7 @@ export class Poller {
 
   private merge(now: number, window: number): Merged {
     const trains = project(this.tracker.current(), (l) => this.tracker.lineTime(l), now);
-    const at = { seq: window, ts: now };
+    const at = { seq: window, ts: now, heat: this.levels(now, window, trains) };
     const snap = JSON.stringify(snapshot(trains, { ...at, net: this.net.hash }));
     const delta = JSON.stringify(this.encoder.encode(trains, this.gone, at));
     this.gone = [];
@@ -616,5 +669,34 @@ export class Poller {
       delta,
       health: this.health(),
     };
+  }
+
+  /**
+   * Long gaps at `now` (§5.8). A line counts only if TfL answered for it this
+   * window (not failed, not coasting, not backed off) and has enough trains.
+   */
+  private levels(
+    now: number,
+    window: number,
+    trains: readonly { line: number }[],
+  ): [number, number][] {
+    if (!this.heat) return [];
+    const count = new Map<number, number>();
+    for (const t of trains) count.set(t.line, (count.get(t.line) ?? 0) + 1);
+    const out = this.heat.levels(now, (line) => ({
+      fresh: this.lines.get(line)?.ok === window,
+      trains: count.get(line) ?? 0,
+    }));
+    const cover: Record<string, number> = {};
+    this.net.lines.forEach((l, i) => {
+      const c = this.heat?.coverage(i, now) ?? null;
+      if (c !== null) cover[l.id] = Math.round(c * 100) / 100;
+    });
+    this.cover = cover;
+    const heated: [number, number, number] = [0, 0, 0];
+    for (const [, level] of out)
+      if (level >= 1 && level <= 3) heated[level - 1] = (heated[level - 1] ?? 0) + 1;
+    this.heated = heated;
+    return out;
   }
 }

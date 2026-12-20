@@ -15,15 +15,15 @@
   "vars": {
     // Browser origins allowed to open the WebSocket and read /snapshot, /health.
     "ORIGINS": "https://hum-673.pages.dev,http://localhost:5173",
-    // Polling inside the Durable Object (SPEC §4.4, experiment): off in
-    // production until a Preview has proven it. Only ONE poll loop may run on the
-    // account at a time (Durable Object duration quota).
-    "POLL": "off",
+    // Polling inside the Durable Object (SPEC §4.4): on in production since
+    // 2026-12-20 (Daniel). Only ONE poll loop may run on the account at a time
+    // (Durable Object duration and request quotas), so Previews do not poll.
+    "POLL": "on",
   },
   // Worker Previews (`wrangler preview --name <branch>`): each Preview gets its
-  // own Durable Object namespace and storage.
-  // Previews poll TfL themselves (no home server needed). One Preview at a time:
-  // delete the old one before making another.
+  // own Durable Object namespace and storage. They do not poll while production
+  // does (one loop per account): set POLL on here only with production's off.
+  // One Preview at a time: delete the old one before making another.
   "previews": {
     // Previews do not inherit the binding (the class and migration stay top
     // level); without it env.LIVE is undefined and every request throws.
@@ -32,7 +32,7 @@
     },
     "vars": {
       "ORIGINS": "https://*.hum-673.pages.dev,https://hum-673.pages.dev,http://localhost:5173",
-      "POLL": "on",
+      "POLL": "off",
     },
   },
   // The one secret, INGEST_TOKEN, is set with `wrangler secret put` (production,

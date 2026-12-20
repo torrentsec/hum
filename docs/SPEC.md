@@ -228,12 +228,14 @@ If `net` differs from the client's cached network, the client refetches
 | Ingest restarts                                   | tracker restored from its local SQLite if `net` matches; log spool recovered (§14.2)                                                                                           |
 | Client WS fails                                   | backoff 1 s → 30 s with jitter; meanwhile poll `/snapshot` every 30 s                                                                                                          |
 
-### 4.4 Polling inside the Durable Object (Cloudflare only; experiment)
+### 4.4 Polling inside the Durable Object (Cloudflare only)
 
 Daniel, 2026-12-20: "try the cloudflare only version and maybe use advanced
 algorithms to compensate the limitations". The DO polls TfL and runs the TfL
 engine itself, so the live map needs no home server. Off unless the var
-`POLL` is `"on"`; tried on a Worker Preview first. The home-server path (§4.2)
+`POLL` is `"on"`; tried on a Worker Preview first, **on in production since
+2026-12-20** (Daniel: "always push to production instead of this dev link"),
+and then off in Previews: one poll loop per account. The home-server path (§4.2)
 stays as it is: `/ingest` answers 409 while `POLL` is on.
 
 **Why it can fit in 10 ms per invocation** (measured 2026-12-20 on a Saturday

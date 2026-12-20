@@ -179,6 +179,41 @@ describe('poller', () => {
     expect(next.merged[0]?.health.budget).toBe(FLOOR * 2);
   });
 
+  it('sets aside a line that ran out of CPU on its own, so the retry and the loop go on', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    // The first slice (the heaviest line, alone) is killed; the platform retries the alarm.
+    const at = p.nextAt(start);
+    t.at(at);
+    await p.step(at, t.fetch, true);
+    const { merged } = await run(p, t, at, 1);
+    const w = merged[0]?.health.window;
+    expect(w?.failedLines).toEqual(['elizabeth']);
+    expect(w?.errors).toEqual({ Killed: 1 });
+    expect(log).not.toContain('elizabeth');
+    expect(log).toHaveLength(18);
+  });
+
+  it('after a reset, sets aside every line too heavy to share a slice: what ran is unknown', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    // A poller just created, retried: it never planned the slice that failed.
+    const p = Poller.create(net, start);
+    const at = start + 1_000;
+    t.at(at);
+    await p.step(at, t.fetch, true);
+    const { merged } = await run(p, t, at, 1);
+    const failed = merged[0]?.health.window?.failedLines ?? [];
+    expect(failed).toEqual(expect.arrayContaining(['elizabeth', 'northern', 'central']));
+    expect(failed).not.toContain('victoria');
+    expect(merged[0]?.health.window?.errors).toEqual({ Killed: failed.length });
+    expect(log.filter((id) => failed.includes(id))).toEqual([]);
+    expect(merged[0]?.health.window?.lines).toBe(19 - failed.length);
+  });
+
   it("keeps a failed line's trains for a window, then ages them out; others are untouched", async () => {
     const log: string[] = [];
     const t = tfl(log, new Set(['dlr']));

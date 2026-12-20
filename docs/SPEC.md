@@ -291,7 +291,14 @@ Worker's clock does not move while it computes):
    failure halves `ssthresh` and returns B to its floor. Failure: the alarm
    arrives with `retryCount > 0` (the platform retries an alarm whose handler
    threw or was killed for CPU). The retried slice is replanned under the new
-   budget, its lines split.
+   budget, its lines split. A line that ran out of CPU on its own cannot be
+   split, so it sits out that window (its trains coast): retried as it was, it
+   would fail again until the platform gave up on the alarm, ending the loop.
+   If the poller was just restored (isolate reset), what ran is unknown, so
+   every line whose estimate exceeds the ceiling sits out instead. ✅ Measured
+   with costs fitted on Cloudflare (335 alarms, 7,000 predictions a window):
+   CPU p50 3 ms, p90 6 ms, p99 15 ms; 6 over 10 ms (the Northern line alone,
+   10–11 ms, and garbage-collection spikes up to 22 ms), none killed.
 3. **Warm-up at module load** (above), only when `POLL` is on.
 4. **Empty lines back off.** A line whose poll returned nothing and that has no
    trains is polled every 2, 4, 8 then 16 windows (8 min); one prediction resets

@@ -18,6 +18,7 @@ import {
 import {
   afterFailure,
   afterPoll,
+  CEILING,
   coasts,
   grow,
   initialBudget,
@@ -317,13 +318,51 @@ export class Poller {
     return this.plan;
   }
 
-  /** A failed invocation: shrink the budget and split the slices still to run. */
+  /**
+   * A failed invocation: shrink the budget, set aside what may have killed it,
+   * and split the slices still to run. A line that ran out of CPU on its own
+   * cannot be split, so it sits out this window (its trains coast): retried as
+   * it was, it would fail again until the platform gave up on the alarm, ending
+   * the loop. When this poller was just restored (the isolate was reset), what
+   * ran is unknown: every line too heavy to share a slice sits out instead.
+   */
   private fail(now: number): void {
     this.budget = shrink(this.budget);
     this.failedAt = now;
-    const plan = this.plan;
-    if (!plan) return;
-    const left = plan.steps.flatMap((s) => (s.kind === 'slice' ? s.lines : []));
+    const known = this.plan;
+    const plan = this.planFor(now);
+    const out = new Set<number>();
+    const first = plan.steps[0];
+    if (known === plan) {
+      if (first?.kind === 'slice' && first.lines.length === 1) out.add(first.lines[0] ?? -1);
+    } else {
+      for (const step of plan.steps)
+        if (step.kind === 'slice')
+          for (const line of step.lines)
+            if (this.cost(line, this.lines.get(line)?.weight ?? DEFAULT_WEIGHT) > CEILING)
+              out.add(line);
+    }
+    if (out.size > 0) {
+      const f: Fetched = {
+        ok: false,
+        status: 0,
+        receivedAt: now,
+        date: null,
+        body: null,
+        error: 'Killed',
+        cache: null,
+        tries: 0,
+        bytes: 0,
+        detail: null,
+      };
+      this.failed(
+        [...out].map((line) => ({ line, f })),
+        plan.window,
+      );
+    }
+    const left = plan.steps.flatMap((s) =>
+      s.kind === 'slice' ? s.lines.filter((l) => !out.has(l)) : [],
+    );
     const merge = plan.steps.find((s) => s.kind === 'merge');
     const groups = pack(
       left.map((line) => ({

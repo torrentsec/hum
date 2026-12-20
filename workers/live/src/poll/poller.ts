@@ -6,6 +6,7 @@
 import {
   buildTrips,
   clockOffset,
+  complexOf,
   DeltaEncoder,
   emptyDropped,
   GapHeat,
@@ -20,7 +21,7 @@ import {
   type Trip,
 } from '@hum/engine';
 import { board, stationOf, type Board, type LineBoard } from './board.ts';
-import { Crowd, type CrowdHealth, type CrowdSaved } from './crowd.ts';
+import { Crowd, type Busy, type CrowdHealth, type CrowdSaved } from './crowd.ts';
 import {
   afterFailure,
   afterPoll,
@@ -675,7 +676,12 @@ export class Poller {
   board(id: string, now: number): Board | null {
     const station = stationOf(this.net, id);
     if (station === null) return null;
-    return { ...board(this.net, station, this.boards, now), busy: this.crowd.busy(station, now) };
+    const b = board(this.net, station, this.boards, now);
+    // The complex's first stop with a value: its primary is the Tube's, where TfL measures.
+    const members = complexOf(this.net.stations, station)?.members ?? [station];
+    let busy: Busy | null = null;
+    for (const m of members) busy ??= this.crowd.busy(m, now);
+    return { ...b, busy };
   }
 
   /** A response in the window's request counts. */

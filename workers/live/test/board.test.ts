@@ -131,4 +131,52 @@ describe('station board', () => {
       true,
     );
   });
+
+  it("lists a whole complex: Liverpool Street's three stops on one board", () => {
+    const LVT = stationOf(net, '940GZZLULVT') ?? -1;
+    const LL = stationOf(net, '910GLIVSTLL') ?? -1;
+    const SHENFIELD_END = stationOf(net, '910GLIVST') ?? -1;
+    const lines = new Map<number, LineBoard>([
+      [line('central'), { at: NOW, preds: [pred('central', LVT, NOW + 2 * MIN)] }],
+      [
+        line('elizabeth'),
+        {
+          at: NOW,
+          preds: [
+            pred('elizabeth', LL, NOW + MIN, { platform: 'Platform A' }),
+            pred('elizabeth', OAK, NOW + MIN), // elsewhere
+          ],
+        },
+      ],
+      [
+        line('weaver'),
+        { at: NOW, preds: [pred('weaver', SHENFIELD_END, NOW + 3 * MIN, { dest: SHENFIELD_END })] },
+      ],
+    ]);
+    for (const asked of [LVT, LL, SHENFIELD_END]) {
+      const b = board(net, asked, lines, NOW);
+      expect(b.id).toBe('940GZZLULVT');
+      expect(b.trains.map((t) => [t.line, t.stop, t.eta - NOW])).toEqual([
+        ['elizabeth', '910GLIVSTLL', MIN],
+        ['central', '940GZZLULVT', 2 * MIN],
+        ['weaver', '910GLIVST', 3 * MIN],
+      ]);
+      // Destinations by the complex's name, not "London Liverpool Street".
+      expect(b.trains[2]?.dest).toBe('Liverpool Street');
+    }
+  });
+
+  it("lists the Elizabeth line at Barbican, whose platforms reach it from Farringdon's", () => {
+    const BBN = stationOf(net, '940GZZLUBBN') ?? -1;
+    const FX = stationOf(net, '910GFRNDXR') ?? -1;
+    const lines = new Map<number, LineBoard>([
+      [line('elizabeth'), { at: NOW, preds: [pred('elizabeth', FX, NOW + MIN)] }],
+      [line('circle'), { at: NOW, preds: [pred('circle', BBN, NOW + 2 * MIN)] }],
+    ]);
+    const b = board(net, BBN, lines, NOW);
+    expect(b.id).toBe('940GZZLUBBN');
+    expect(b.trains.map((t) => t.line)).toEqual(['elizabeth', 'circle']);
+    // Farringdon's own board has it too, but not Barbican's Circle line.
+    expect(board(net, FX, lines, NOW).trains.map((t) => t.line)).toEqual(['elizabeth']);
+  });
 });

@@ -256,7 +256,8 @@ stays as it is: `/ingest` answers 409 while `POLL` is on.
    secret `TFL_APP_KEY`), then parses, normalises (clock offset from each
    response), builds trips and calls `tracker.update(trips, receivedAt, lines)`
    for the lines that answered: the tracker updates only those lines (§5.2
-   step 5, scoped update). Lines that did not answer: see "Rate limits" below.
+   step 5, scoped update). A heavy line does this in parts over two or three
+   alarms (below). Lines that did not answer: see "Rate limits" below.
 2. **Merge** at W + 28 s: every train projected to the merge time with the
    clients' own linear extrapolation (wire.ts), then snapshot and delta, stored
    and sent through the same path as a push (§4.2 steps 2–3). Its `boot` is when
@@ -282,7 +283,21 @@ Worker's clock does not move while it computes):
    a budget B (µs per invocation); a line heavier than B is a slice of its own.
    The window's plan is made at its first slice. Each alarm logs its step
    (lines, estimates, predictions, body sizes), so the fit can be redone.
-2. **Budget: slow start + AIMD**, as TCP does with a congestion window. B starts
+2. **Heavy lines run in parts.** A line whose estimate (+ the slice's 0.2 ms)
+   exceeds the ceiling below is split over consecutive alarms instead of
+   running in one: **two parts** (fetch, parse and normalise | trips and
+   tracker update) up to twice the ceiling, **three** (fetch, parse and
+   normalise | trips | tracker update) above. Its parts run back to back in the
+   window, before the light slices; between them the line's predictions or
+   trips wait in memory. If the isolate is reset in between, they are lost and
+   the line is polled again from the new plan. ✅ Why (Preview `cf-poll`,
+   Sunday 09:03–09:22, 574 alarms, ceiling 4 ms): 12 alarms over 10 ms, 11 of
+   them one line on its own (Northern 734–779 predictions 11–14 ms, Elizabeth
+   line 1,038–1,151 at 12–21 ms, DLR 11–16 ms), none killed; a weekday peak
+   has more. Offline, a Northern poll's CPU is parse 22 %, normalise 11 %,
+   trips 39 %, update 33 %. The log names each part, so its share on
+   Cloudflare can be measured and the split point moved.
+3. **Budget: slow start + AIMD**, as TCP does with a congestion window. B starts
    at its floor (1 ms: about one line per slice) after a boot, doubles each
    clean window up to `ssthresh` (3 ms), then grows by 0.5 ms per clean window
    up to a ceiling of 4 ms: slices took their estimate plus up to 3 ms for
@@ -291,23 +306,25 @@ Worker's clock does not move while it computes):
    failure halves `ssthresh` and returns B to its floor. Failure: the alarm
    arrives with `retryCount > 0` (the platform retries an alarm whose handler
    threw or was killed for CPU). The retried slice is replanned under the new
-   budget, its lines split. A line that ran out of CPU on its own cannot be
-   split, so it sits out that window (its trains coast): retried as it was, it
+   budget, its lines split. A step that ran out of CPU with one line in it (a
+   slice of one line, or one part of a heavy line) cannot be split further, so
+   that line sits out the window (its trains coast): retried as it was, it
    would fail again until the platform gave up on the alarm, ending the loop.
    If the poller was just restored (isolate reset), what ran is unknown, so
    every line whose estimate exceeds the ceiling sits out instead. ✅ Measured
    with costs fitted on Cloudflare (335 alarms, 7,000 predictions a window):
    CPU p50 3 ms, p90 6 ms, p99 15 ms; 6 over 10 ms (the Northern line alone,
    10–11 ms, and garbage-collection spikes up to 22 ms), none killed.
-3. **Warm-up at module load** (above), only when `POLL` is on.
-4. **Empty lines back off.** A line whose poll returned nothing and that has no
+4. **Warm-up at module load** (above), only when `POLL` is on.
+5. **Empty lines back off.** A line whose poll returned nothing and that has no
    trains is polled every 2, 4, 8 then 16 windows (8 min); one prediction resets
    it. At night this saves calls and alarms.
-5. **Even spacing.** Slices are spread over the window, so no invocation waits
+6. **Even spacing.** Slices are spread over the window, so no invocation waits
    on another and the DO stays awake (no gap ≥ 10 s) while lines are running.
 
 `/health` gains `poll`: on, budget, ssthresh, slices and lines last window,
-predictions, failed lines, failures, boots, backed-off lines; and per window
+lines run in parts, predictions, failed lines, failures, boots, backed-off
+lines; and per window
 the TfL requests, cache hits, retries, failure reasons, the slowest response
 and one failure's detail (status, `server`, `x-cache`, `Retry-After`, the
 start of the body; never the URL or the key).
@@ -337,13 +354,13 @@ we call. The API sits behind a cache (`via: varnish`, `x-cache`,
 
 **Quotas for one poll loop** (free plan, §10):
 
-| Limit                         | Use                                                                    |
-| ----------------------------- | ---------------------------------------------------------------------- |
-| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                       |
-| DO requests 100k/day          | k + 1 alarms per window, k ≈ 15–20 at a peak: ≤ 61k/day, less at night |
-| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day            |
-| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36            |
-| TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)     |
+| Limit                         | Use                                                                                                       |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                          |
+| DO requests 100k/day          | slices + extra parts + merge per window: 20 on a Sunday morning, ≤ 25 at a peak: ≤ 72k/day, less at night |
+| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                               |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36                                               |
+| TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)                                        |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a

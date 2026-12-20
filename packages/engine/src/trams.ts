@@ -86,8 +86,58 @@ function dayType(weekday: number): DayType {
  * journey and unique across two service days.
  */
 export function scheduledTrams(tt: TramTimetable, now: number): TrainTuple[] {
-  const today = londonTime(now);
   const out: TrainTuple[] = [];
+  departures(tt, now, (dep, r, min, id) => {
+    if (min < dep || min > dep + r.total + HOLD_MIN) return;
+    const t = place(r, min - dep);
+    if (t) out.push([id, tt.line, t.seg, t.f, t.eta, 0, FLAG_SCHEDULED | t.flags, -1]);
+  });
+  return out;
+}
+
+/** A scheduled tram calling at a stop: where it is going and when it is due, epoch ms. */
+export interface TramCall {
+  dest: number;
+  at: number;
+}
+
+/**
+ * The scheduled trams calling at `station` from half a minute ago to
+ * `horizonMs` ahead, soonest first (the station sheet, §11). A journey's last
+ * stop is not a call: it ends there.
+ */
+export function tramsAt(
+  tt: TramTimetable,
+  segments: readonly { from: number; to: number }[],
+  station: number,
+  now: number,
+  horizonMs = 30 * 60_000,
+): TramCall[] {
+  const out: TramCall[] = [];
+  departures(tt, now, (dep, r, min) => {
+    const last = r.segs.length - 1;
+    const dest = segments[r.segs[last] ?? -1]?.to;
+    if (dest === undefined || min > dep + r.total) return;
+    for (let k = 0; k <= last; k++) {
+      if (segments[r.segs[k] ?? -1]?.from !== station) continue;
+      const at = now + (dep + (r.mins[k] ?? 0) - min) * 60_000;
+      if (at >= now - 30_000 && at <= now + horizonMs) out.push({ dest, at });
+    }
+  });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Every departure of yesterday's and today's service days: its time (minutes
+ * after its day's midnight), route, `now` in that day's minutes, and an id
+ * stable for the journey and unique across the two days.
+ */
+function departures(
+  tt: TramTimetable,
+  now: number,
+  fn: (dep: number, r: TramTimetable['routes'][number], min: number, id: number) => void,
+): void {
+  const today = londonTime(now);
   for (const back of [1, 0]) {
     const day = new Date(Date.UTC(today.y, today.m - 1, today.d - back));
     // No service on Christmas Day.
@@ -96,16 +146,10 @@ export function scheduledTrams(tt: TramTimetable, now: number): TrainTuple[] {
     const dayNo = Math.floor(day.getTime() / 86_400_000);
     const list = tt.days[dayType(day.getUTCDay())];
     for (let i = 0; i + 1 < list.length; i += 2) {
-      const dep = list[i] ?? 0;
       const r = tt.routes[list[i + 1] ?? -1];
-      if (!r || min < dep || min > dep + r.total + HOLD_MIN) continue;
-      const t = place(r, min - dep);
-      if (!t) continue;
-      const id = (dayNo % 2) * 1_000_000 + i / 2 + 1;
-      out.push([id, tt.line, t.seg, t.f, t.eta, 0, FLAG_SCHEDULED | t.flags, -1]);
+      if (r) fn(list[i] ?? 0, r, min, (dayNo % 2) * 1_000_000 + i / 2 + 1);
     }
   }
-  return out;
 }
 
 /** Where a journey is `e` minutes after it left: segment, fraction × 1000, seconds to the segment's end. */

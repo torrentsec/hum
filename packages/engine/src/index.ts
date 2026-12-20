@@ -40,7 +40,9 @@ export {
   loadTrams,
   londonTime,
   scheduledTrams,
+  tramsAt,
   type LondonTime,
+  type TramCall,
   type TramTimetable,
 } from './trams.ts';
 export {

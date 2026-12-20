@@ -103,6 +103,29 @@ function extrapolate(t: TrainTuple, dtS: number): { f: number; eta: number } {
   return { f: f + (1000 - f) * Math.min(1, dtS / eta), eta: Math.max(0, eta - dtS) };
 }
 
+/**
+ * Trains as a client would draw them at `ts`, each moved on from when its line
+ * was last updated (`from`) by the same linear extrapolation (SPEC §4.4: lines
+ * are polled at different moments, one message carries one `ts`). Trains whose
+ * line has no time, holding trains and trains already at `ts` are returned as is.
+ */
+export function project(
+  trains: readonly Train[],
+  from: (line: number) => number | null,
+  ts: number,
+): Train[] {
+  return trains.map((train) => {
+    const t = from(train.line);
+    if (t === null || ts <= t || train.eta <= 0) return train;
+    const dtS = (ts - t) / 1000;
+    return {
+      ...train,
+      fraction: train.fraction + (1 - train.fraction) * Math.min(1, dtS / train.eta),
+      eta: Math.max(0, Math.round(train.eta - dtS)),
+    };
+  });
+}
+
 interface Sent {
   tuple: TrainTuple;
   ts: number;

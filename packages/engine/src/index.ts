@@ -27,4 +27,11 @@ export {
   type Train,
 } from './tracker.ts';
 export { parseLocation, type Location } from './location.ts';
-export { DeltaEncoder, snapshot, type Delta, type Snapshot, type TrainTuple } from './wire.ts';
+export {
+  DeltaEncoder,
+  project,
+  snapshot,
+  type Delta,
+  type Snapshot,
+  type TrainTuple,
+} from './wire.ts';

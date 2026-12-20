@@ -174,7 +174,10 @@ const vehicleKey = (line: number, vehicle: string) => `${String(line)}:${vehicle
 export interface TrackerState {
   net: string;
   nextId: number;
+  /** The last full update. */
   lastNow: number | null;
+  /** Lines updated on their own since (SPEC §4.4): [line, epoch ms]. */
+  lineNow: [number, number][];
   trains: Train[];
 }
 
@@ -198,6 +201,8 @@ export class Tracker {
   private readonly trains = new Map<number, Train>();
   private nextId = 1;
   private lastNow: number | null = null;
+  /** Lines updated by a scoped update since the last full one → when. */
+  private readonly lineNow = new Map<number, number>();
 
   readonly net: Network;
 
@@ -210,8 +215,14 @@ export class Tracker {
       net: this.net.hash,
       nextId: this.nextId,
       lastNow: this.lastNow,
+      lineNow: [...this.lineNow],
       trains: [...this.trains.values()].map((t) => ({ ...t })),
     };
+  }
+
+  /** When the line was last updated (epoch ms), null before its first update. */
+  lineTime(line: number): number | null {
+    return this.lineNow.get(line) ?? this.lastNow;
   }
 
   /** A tracker from saved state; a fresh one if the state is for another network build or broken. */
@@ -224,34 +235,65 @@ export class Tracker {
     const maxId = Math.max(0, ...tr.trains.keys());
     tr.nextId = Math.max(typeof s.nextId === 'number' ? s.nextId : 1, maxId + 1);
     tr.lastNow = typeof s.lastNow === 'number' ? s.lastNow : null;
+    if (Array.isArray(s.lineNow)) {
+      for (const e of s.lineNow as unknown[]) {
+        if (!Array.isArray(e)) continue;
+        const [line, at] = e as unknown[];
+        if (typeof line === 'number' && typeof at === 'number' && net.lines[line] !== undefined)
+          tr.lineNow.set(line, at);
+      }
+    }
     return tr;
   }
 
-  update(trips: readonly Trip[], now: number): TrackResult {
+  /**
+   * One poll. With `lines`, only those lines' trains are updated, from their
+   * trips (SPEC §4.4); other trips are ignored and other trains left as they were.
+   */
+  update(trips: readonly Trip[], now: number, lines?: ReadonlySet<number>): TrackResult {
     const net = this.net;
-    const since = Math.min(this.lastNow ?? now, now);
-    this.lastNow = now;
+    const inScope = (line: number): boolean => lines === undefined || lines.has(line);
+    const scoped = lines === undefined ? trips : trips.filter((t) => lines.has(t.line));
+    // Skipped-station arrivals reach back to the line's own last update.
+    const sinceOf = (line: number): number => Math.min(this.lineTime(line) ?? now, now);
+    const since = new Map<number, number>();
+    const sinceFor = (line: number): number => {
+      let t = since.get(line);
+      if (t === undefined) {
+        t = sinceOf(line);
+        since.set(line, t);
+      }
+      return t;
+    };
+    for (const t of this.trains.values()) if (inScope(t.line)) sinceFor(t.line);
+    if (lines === undefined) {
+      this.lastNow = now;
+      this.lineNow.clear();
+    } else {
+      for (const line of lines) this.lineNow.set(line, now);
+    }
 
     // Memory for resolve, by trip key (vehicle ids only: `#n` keys of trains
     // without one change as trains come and go).
     const byKey = new Map<string, Train>();
-    for (const t of this.trains.values()) if (t.vehicle !== null) byKey.set(t.key, t);
+    for (const t of this.trains.values())
+      if (t.vehicle !== null && inScope(t.line)) byKey.set(t.key, t);
     const memory = (key: string): ResolveMemory | null => {
       const t = byKey.get(key);
       return t ? { prevN: t.n, seg: t.uncertain ? null : t.seg } : null;
     };
-    const { placed, pending, unresolved } = locate(trips, net, now, memory);
+    const { placed, pending, unresolved } = locate(scoped, net, now, memory);
 
     const gone: number[] = [];
     const arrivals: Arrival[] = [];
-    const matched = this.match(placed);
+    const matched = this.match(placed, inScope);
 
     for (const [loc, { train, rel }] of matched) {
       if (rel.kind === 'reverse') {
         this.end(train, gone);
         this.add(loc);
       } else {
-        this.advance(train, loc, rel, now, since, arrivals);
+        this.advance(train, loc, rel, now, sinceFor(train.line), arrivals);
       }
     }
 
@@ -261,8 +303,8 @@ export class Tracker {
       pending.filter((t) => t.vehicle !== null).map((t) => vehicleKey(t.line, t.vehicle ?? '')),
     );
     for (const train of [...this.trains.values()]) {
-      if (used.has(train) || !this.trains.has(train.id)) continue;
-      this.unplaced(train, listed, now, since, gone, arrivals);
+      if (used.has(train) || !this.trains.has(train.id) || !inScope(train.line)) continue;
+      this.unplaced(train, listed, now, sinceFor(train.line), gone, arrivals);
     }
 
     // New trains; one leaving a terminus replaces a train held there.
@@ -282,11 +324,15 @@ export class Tracker {
   }
 
   /** Placements → the trains they continue, cheapest continuation first. */
-  private match(placed: readonly Located[]): Map<Located, { train: Train; rel: Relation }> {
+  private match(
+    placed: readonly Located[],
+    inScope: (line: number) => boolean,
+  ): Map<Located, { train: Train; rel: Relation }> {
     const net = this.net;
     // Trains by line and vehicle; trains without a vehicle id under ''.
     const groups = new Map<string, Train[]>();
     for (const t of this.trains.values()) {
+      if (!inScope(t.line)) continue;
       const key = vehicleKey(t.line, t.vehicle ?? '');
       const list = groups.get(key);
       if (list) list.push(t);

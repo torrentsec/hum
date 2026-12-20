@@ -311,3 +311,114 @@ describe('tracker on 8 recorded polls (tube + DLR, 30 s apart)', () => {
     expect(unsure(7)).toBeLessThanOrEqual(unsure(0));
   });
 });
+
+describe('tracker, scoped to some lines (SPEC §4.4)', () => {
+  const lineOf = (id: string): number => net.lineIdx.get(id) ?? -1;
+
+  it("leaves other lines' trains as they were, even with no trips for them", () => {
+    const tr = new Tracker(net);
+    poll(tr, 0, [
+      pred(net, 'l', 'C', 60),
+      pred(net, 'l', 'D', 180),
+      pred(net, 'j', 'Q', 60, { vehicle: 'j1' }),
+    ]);
+    const before = tr.save().trains.find((t) => t.line === lineOf('l'));
+    const r = tr.update([], T0 + 300_000, new Set([lineOf('j')]));
+    expect(r.trains.find((t) => t.line === lineOf('l'))).toEqual(before);
+    const j = r.trains.find((t) => t.line === lineOf('j'));
+    expect(j && flagsOf(j) & FLAG_STALE).toBe(FLAG_STALE);
+  });
+
+  it('ignores trips of lines outside the scope', () => {
+    const tr = new Tracker(net);
+    const trips = buildTrips([pred(net, 'l', 'C', 60), pred(net, 'j', 'Q', 60)], net);
+    const r = tr.update(trips, T0, new Set([lineOf('j')]));
+    expect(r.trains.map((t) => t.line)).toEqual([lineOf('j')]);
+  });
+
+  it("times skipped-station arrivals from the line's own last poll", () => {
+    const tr = new Tracker(net);
+    const a = only(poll(tr, 0, [pred(net, 'l', 'B', 30), pred(net, 'l', 'C', 150)]));
+    // Another line polled at 200 s must not move line l's "since" on.
+    tr.update(
+      buildTrips([pred(net, 'd', 'X', 30, { vehicle: null })], net),
+      T0 + 200_000,
+      new Set([lineOf('d')]),
+    );
+    const r = tr.update(
+      buildTrips([pred(net, 'l', 'E', 360)], net),
+      T0 + 300_000,
+      new Set([lineOf('l')]),
+    );
+    expect(r.arrivals.filter((x) => x.train === a.id).map((x) => (x.at - T0) / 1000)).toEqual([
+      30, 135, 240,
+    ]);
+  });
+
+  it('keeps the per-line poll times across a restart', () => {
+    const tr = new Tracker(net);
+    poll(tr, 0, [pred(net, 'l', 'B', 30), pred(net, 'l', 'C', 150)]);
+    tr.update([], T0 + 200_000, new Set([lineOf('d')]));
+    const back = Tracker.restore(net, JSON.parse(JSON.stringify(tr.save())));
+    const r = back.update(
+      buildTrips([pred(net, 'l', 'E', 360)], net),
+      T0 + 300_000,
+      new Set([lineOf('l')]),
+    );
+    expect(r.arrivals.map((x) => (x.at - T0) / 1000)).toEqual([30, 135, 240]);
+    expect(back.lineTime(lineOf('l'))).toBe(T0 + 300_000);
+    expect(back.lineTime(lineOf('d'))).toBe(T0 + 200_000);
+    expect(back.lineTime(lineOf('j'))).toBe(T0);
+  });
+
+  it('gives the same trains as a full update when lines are updated in groups', () => {
+    const real = loadNetwork(realNetworkFile());
+    const polls = ticks(
+      loadFixture('tfl-arrivals/branches-loops-sequence--20261219T1542Z.json.gz'),
+    );
+    const ids = (names: string[]) => new Set(names.map((n) => real.lineIdx.get(n) ?? -1));
+    const groups = [ids(['northern', 'dlr']), ids(['circle', 'district']), ids(['piccadilly'])];
+    const full = new Tracker(real);
+    const split = new Tracker(real);
+    /** A train without its id, and its arrivals, comparable across the two trackers. */
+    const view = (r: TrackResult) => ({
+      trains: r.trains
+        .map(({ id: _id, ...rest }) => rest)
+        .sort((x, y) => x.line - y.line || x.key.localeCompare(y.key) || x.seg - y.seg),
+      gone: r.gone.length,
+      arrivals: r.arrivals
+        .map(({ train: _t, ...rest }) => rest)
+        .sort((x, y) => x.line - y.line || x.station - y.station || x.at - y.at),
+    });
+    let compared = 0;
+    for (const tick of polls) {
+      const responses = tick.frames.map((f) => ({
+        receivedAt: Date.parse(f.receivedAt),
+        date: Date.parse(f.date),
+        body: f.data,
+      }));
+      const offset = clockOffset(responses);
+      const ps = responses.flatMap((r) => normalise(r.body, offset, tick.t, real, emptyDropped()));
+      const trips = buildTrips(ps, real);
+      const a = view(full.update(trips, tick.t));
+      const parts = groups.map((g) =>
+        split.update(
+          trips.filter((t) => g.has(t.line)),
+          tick.t,
+          g,
+        ),
+      );
+      const last = parts.at(-1);
+      expect(last).toBeDefined();
+      if (!last) continue;
+      const b = view({
+        ...last,
+        gone: parts.flatMap((p) => p.gone),
+        arrivals: parts.flatMap((p) => p.arrivals),
+      });
+      expect(b).toEqual(a);
+      compared += a.trains.length;
+    }
+    expect(compared).toBeGreaterThan(1500);
+  });
+});

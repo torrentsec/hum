@@ -25,6 +25,11 @@
   // Previews poll TfL themselves (no home server needed). One Preview at a time:
   // delete the old one before making another.
   "previews": {
+    // Previews do not inherit the binding (the class and migration stay top
+    // level); without it env.LIVE is undefined and every request throws.
+    "durable_objects": {
+      "bindings": [{ "name": "LIVE", "class_name": "LiveMap" }],
+    },
     "vars": {
       "ORIGINS": "https://*.hum-673.pages.dev,https://hum-673.pages.dev,http://localhost:5173",
       "POLL": "on",

@@ -4,8 +4,9 @@
 // hibernated object while the isolate lives.
 
 import { env } from 'cloudflare:workers';
-import { loadNetwork, type Network } from '@hum/engine';
-import type { NetworkFile } from '@hum/geo';
+import { loadHeadways, loadNetwork, type Headways, type Network } from '@hum/engine';
+import type { HeadwayFile, NetworkFile } from '@hum/geo';
+import hwFile from '../../../../apps/web/public/geo/headways.v1.json';
 import file from '../../../../apps/web/public/geo/network.v1.json';
 import type { Poller } from './poller.ts';
 import { tflLine, type FetchLine } from './tfl.ts';
@@ -20,6 +21,14 @@ let net: Network | null = null;
 export function network(): Network {
   net ??= loadNetwork(file as unknown as NetworkFile);
   return net;
+}
+
+let hw: Headways | null | undefined;
+
+/** Timetabled trains per hour for gap heat (§5.8); null if built for another network. */
+export function headways(): Headways | null {
+  if (hw === undefined) hw = loadHeadways(hwFile as unknown as HeadwayFile, network());
+  return hw;
 }
 
 /** The poller of this isolate, if one was made. */

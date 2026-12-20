@@ -19,7 +19,7 @@ import {
   type Head,
 } from './protocol.ts';
 import { Poller } from './poll/poller.ts';
-import { network, POLL_ON, shared, tflFetch } from './poll/runtime.ts';
+import { headways, network, POLL_ON, shared, tflFetch } from './poll/runtime.ts';
 
 /**
  * Secrets, set with `wrangler secret put` (never in config): INGEST_TOKEN, and
@@ -204,7 +204,12 @@ export class LiveMap extends DurableObject<LiveEnv> {
 
   /** This isolate's poller, or one restored from the last checkpoint. */
   private poller(): Poller {
-    shared.poller ??= Poller.create(network(), Date.now(), parseOr(this.meta('poll'), null));
+    shared.poller ??= Poller.create(
+      network(),
+      Date.now(),
+      parseOr(this.meta('poll'), null),
+      headways(),
+    );
     return shared.poller;
   }
 

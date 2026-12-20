@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { loadNetwork, type Network } from '@hum/engine';
-import type { NetworkFile } from '@hum/geo';
+import { loadHeadways, loadNetwork, type Network } from '@hum/engine';
+import type { HeadwayFile, NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
 import { Poller, type Merged, type StepLog } from '../src/poll/poller.ts';
@@ -13,6 +13,13 @@ const net: Network = loadNetwork(
   JSON.parse(
     readFileSync(new URL('apps/web/public/geo/network.v1.json', repo), 'utf8'),
   ) as NetworkFile,
+);
+
+const hw = loadHeadways(
+  JSON.parse(
+    readFileSync(new URL('apps/web/public/geo/headways.v1.json', repo), 'utf8'),
+  ) as HeadwayFile,
+  net,
 );
 
 interface Frame {
@@ -100,6 +107,10 @@ async function oneWindow(
   }
   throw new Error('no merge');
 }
+
+/** A message's gap heat, `[seg, level]`. */
+const heatOf = (json: string) => (JSON.parse(json) as { heat: [number, number][] }).heat;
+const lineOf = (seg: number) => net.lines[net.segments[seg]?.line ?? -1]?.id;
 
 /** The parts a line ran in, in order (e.g. ["1/2", "2/2"]). */
 const partsOf = (steps: StepLog[], id: string) =>
@@ -375,6 +386,55 @@ describe('poller', () => {
     // Too old, or not a checkpoint: a fresh start.
     expect(Poller.create(net, end + 6 * 60_000, saved).health().trains).toBe(0);
     expect(Poller.create(net, end, { v: 2 }).health().trains).toBe(0);
+  });
+});
+
+describe('gap heat', () => {
+  // The recording is 8 polls; after it, the fake TfL keeps listing the last
+  // one, so no train arrives anywhere: gaps grow on every line that answers.
+  const start = W0 * WINDOW_MS + 1_000;
+
+  it('counts gaps from the first answer, then glows where no train has come for too long', async () => {
+    expect(hw).not.toBeNull();
+    const p = Poller.create(net, start, null, hw);
+    const live = await run(p, tfl([]), start, 8);
+    // Four minutes of real trains on a Saturday afternoon: no gap is long enough yet.
+    for (const m of live.merged) {
+      expect(heatOf(m.snap)).toEqual([]);
+      expect(heatOf(m.delta)).toEqual([]);
+      expect(m.health.heat).toEqual([0, 0, 0]);
+    }
+    const { merged } = await run(p, tfl([]), live.end, 8);
+    const last = merged[7];
+    if (!last) throw new Error('no merge');
+    const heat = heatOf(last.snap);
+    // Every message carries the whole list; the delta the same as the snapshot.
+    expect(heatOf(last.delta)).toEqual(heat);
+    expect(heat.length).toBeGreaterThan(20);
+    expect(heat.map(([s]) => s)).toEqual(heat.map(([s]) => s).sort((a, b) => a - b));
+    expect(heat.every(([, l]) => l >= 1 && l <= 3)).toBe(true);
+    expect(heat.some(([, l]) => l === 2)).toBe(true);
+    expect(new Set(heat.map(([s]) => lineOf(s)))).toEqual(new Set(['northern', 'district']));
+    const [l1, l2, l3] = last.health.heat ?? [0, 0, 0];
+    expect(l1 + l2 + l3).toBe(heat.length);
+    // Heat only grows while nothing arrives.
+    expect(heatOf(merged[3]?.snap ?? '').length).toBeLessThanOrEqual(heat.length);
+  });
+
+  it('never glows on a line TfL did not answer for: its trains are not evidence', async () => {
+    const p = Poller.create(net, start, null, hw);
+    const live = await run(p, tfl([]), start, 8);
+    const { merged } = await run(p, tfl([], new Set(['northern'])), live.end, 8);
+    const heat = merged.flatMap((m) => heatOf(m.snap));
+    expect(heat.length).toBeGreaterThan(0);
+    expect(heat.filter(([s]) => lineOf(s) === 'northern')).toEqual([]);
+  });
+
+  it('sends no heat without headways for this network', async () => {
+    const p = Poller.create(net, start);
+    const { merged } = await run(p, tfl([]), start, 12);
+    expect(merged.flatMap((m) => heatOf(m.snap))).toEqual([]);
+    expect(merged[11]?.health.heat).toBeNull();
   });
 });
 

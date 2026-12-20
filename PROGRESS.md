@@ -4,7 +4,7 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 2.3 is done (2026-12-19)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
+**Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
 in PR #3. Worker Preview `phase-1` of `hum-live` is live on workers.dev (static map only, assets
 embedded as a stopgap; see decisions). Phase 0 and the interim logger were merged in
@@ -74,6 +74,21 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   - [ ] 6c Plan B (MEAT on CSA), calibration report from replay, step-free routing with live lifts
         (13–17 days; needs ≥ 6 weeks of logs overlapping archived bundles).
   - [ ] 6d Optional: addresses from an offline OGL gazetteer, full ULTRA (6–8 + 8–12 days).
+- [ ] **Phase 7 – Research models** (docs/MODELS.md; effort and data calendar in MODELS §8).
+      **Build the models only when Daniel says go.** Each ships behind a flag, only after beating
+      its baselines on replay of logged days (the sim alone never suffices), with a model card.
+  - [ ] 7a Logging prerequisites first (MODELS §0.5: status heartbeat and validity periods,
+        `crowd`, typical-curve snapshots, stop-point disruptions, retention exemption); then the
+        simulator calibrated to NUMBAT and real busyness, and the prior OD ensemble.
+        Done so far: MODELS.md written and reviewed (S1–S15 addressed), `services/sim` skeleton
+        (whole-network peak in 4.6 s), references in RESEARCH §M.
+  - [ ] 7b M1 disruption duration: KM, AFT, discrete-time competing risks, pooled conformal
+        ranges (≈ 3 months of status logs; NR variant on NR history after Phase 3).
+  - [ ] 7c M2 train loading: B2c and B3 first, then the ES-MDA smoother; sim checks, then
+        whole-line held-out Darwin (Elizabeth line) on real days.
+  - [ ] 7d M3 platform crowding: the same smoother's queues, B3 rule, checked against
+        overcrowding closures and Darwin top bins; labels only.
+  - [ ] 7e M4 crowding-aware routing in the Phase 6 router; headline only on measured legs.
 
 ### Scope additions: effort (engineering days, rough)
 
@@ -95,7 +110,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
    (deploy skill, "Worker secrets"). Then tram timetable dots and engine rows in the log.
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
-3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
+3. Phase 7 checkpoint: Daniel reads docs/MODELS.md (§6 review log, §7 supported vs
+   aspirational, §8 effort) and decides on the **time-critical logging prerequisites** (MODELS
+   §0.5), which must land in the logger to give M1 a usable history. Models only on his go.
+4. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
    relation-member ways fix the last fallback pair, the Heathrow T4 loop (SPEC §6.1); offset lines that share one
    track (District/Circle/H&C) in Phase 5's visual pass.
 
@@ -224,6 +242,21 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   position: it is as old as the prediction (30–60 s), and overriding would make trains lag
   (SPEC §5.9, measured on the 15:42 tick).
 
+- 2026-12-20 Phase 7 simulator in TypeScript on Node 22, not Python or a native core: profiled
+  first; the whole network (1.65 M trips) runs in 4.6 s and 362 MB, so the 5-min target has
+  ≈ 60× headroom, and it reuses the network file, tooling and CI.
+- 2026-12-20 Sim passengers are individual typed-array rows, not cohorts: at minute resolution
+  almost every OD × minute cell holds one trip, so cohorts saved nothing.
+- 2026-12-20 The sim is a code and identifiability check (SBC) plus a robustness bench; no model
+  ships on it alone (review S2). Disruptions are injected on scheduled trains only, since logged
+  days already contain theirs.
+- 2026-12-20 M1's main model is a discrete-time (2-min) competing-risks logit, not the drafted
+  hierarchical semi-Markov model; the joint model is dropped for now (review S9, S10).
+- 2026-12-20 M2's demand smoother is scoped to the tube and measured-Darwin lines; other modes
+  get B2c (gap-adjusted typical through the capacity-capped queue), and say so (review S14).
+- 2026-12-20 Nowcast results ride ingest's push (`overlays.nowcast`) instead of a second POST to
+  the Worker: no second secret, no extra Worker requests (MODELS D5).
+
 ## Open questions
 
 - Phase 0 questions Q1–Q11 are answered (SPEC §15).
@@ -253,6 +286,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   The guard hook stops Claude from setting Worker secrets, Previews included. Production later:
   `wrangler secret put INGEST_TOKEN` and the production `INGEST_URL`. The narrower Cloudflare
   token now needs Cloudflare Pages · Edit as well as Workers Scripts · Edit.
+- **Phase 7 checkpoint (time-critical)**: OK the logging prerequisites of MODELS §0.5 (SPEC §14
+  update plus a small ingest change: status heartbeat, validity periods, `crowd`, curve
+  snapshots, stop-point disruptions). When creating the R2 bucket, exempt `obs/status`,
+  `obs/crowd` and the stop-point stream from the 100-day lifecycle rule (≈ 0.02 GB/month).
 - Phase 3: **register now for both** NROD and the Rail Data Marketplace (Darwin) (Q4; it takes
   days); 2–3 weekdays of TRUST recording (`ingest record`) before the NR geo build.
 - Phase 4: Network Rail station-lift API credentials (B3).

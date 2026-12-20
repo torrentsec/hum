@@ -43,3 +43,6 @@ reports/
 
 # Home-server log data (services/ingest)
 services/ingest/data/
+
+# Simulator outputs (services/sim)
+services/sim/runs/

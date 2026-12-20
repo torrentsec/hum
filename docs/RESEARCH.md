@@ -125,6 +125,8 @@ p90`.
   join is reliable (SPEC §13.4), per segment and slot.
 - **Status**: Phase 4, after B1, B2 and B4; ≈ 2 weeks of `crowd` logs needed
   (earliest ≈ March 2027). Logging `crowd` from Phase 2 would bring this forward.
+  This is baseline B2 of the Phase 7 loading model (MODELS.md §2.2), where it gains a
+  capacity cap (B2c); `crowd` logging is now a Phase 7a prerequisite (MODELS §0.5).
 
 ## 3.7 Graph neural networks (out of scope)
 
@@ -145,6 +147,10 @@ planned. Revisit only if 3.2 and 3.5 plateau and a year of logs exists.
 | 3.5 NR delay v1 | 3+    | Phase 3 + 4 weeks                          | beats "delay persists"                       |
 | 3.6 crowding    | 4     | Phase 4 + 2 weeks                          | rank correlation with Darwin                 |
 | 3.7 GNN         | –     | out of scope                               | –                                            |
+| M1 duration     | 7b    | ≈ 3 months of status logs; late March 2027 | beats B1 and B2 on replay (MODELS §1.8)      |
+| M2 loading      | 7c    | `crowd` logs + Darwin ingest; mid 2027     | beats B2c (and B3) on held-out lines         |
+| M3 platforms    | 7d    | after M2; stop-point logs                  | beats B3 on closures and Darwin top bins     |
+| M4 routing      | 7e    | after Phase 6 and M2                       | measured saving on Darwin legs vs Phase 6    |
 
 Dates assume the interim logger runs from 21 December 2026 (Q8, SPEC §14.1), which
 gives three normal weekdays (21–23 Dec) before the holiday period; each date slips
@@ -185,3 +191,40 @@ quoting detail.
 
 Routing has its own ship rule (ROUTING §4.3): reliability % shown only when
 calibrated within ± 5 points in every bucket with ≥ 200 samples.
+
+## M. Phase 7 model references (docs/MODELS.md)
+
+Cited from memory like the rest of this file; volumes, titles and author lists
+marked ❓ are the least certain. Check the DOI or arXiv id before quoting detail.
+One line each: citation, what we adapt, status (as of the reviewed design).
+
+**M1, disruption duration**
+
+- D. Rizopoulos et al., dynamic predictions from joint longitudinal–survival models, arXiv:1306.6479 ❓ title — the dynamic-prediction integral over random effects (MODELS §1.5) — **dropped** for the 3-month horizon; revisit with a year of logs.
+- D. Rizopoulos, "The R package JMbayes for fitting joint models for longitudinal and time-to-event data using MCMC", _J. Stat. Softw._ 72(7), 2016, arXiv:1404.7625 — reference implementation for the same — **dropped** with it.
+- H. C. van Houwelingen, "Dynamic prediction by landmarking in event history analysis", _Scand. J. Stat._ 34(1), 2007 — the landmark super-model with smooth landmark effects (§1.5) — **comparator** to the main model.
+- E. J. Candès, L. Lei, Z. Ren, "Conformalized survival analysis", _JRSS-B_ 85(1), 2023 — censored conformal lower bounds; the reason our upper bounds rely on administrative censoring instead (§1.6) — **reference**.
+- M. Sesia, V. Svetnik, "Doubly robust conformalized survival analysis with right-censored data", arXiv:2412.09729 — doubly robust lower bound if non-administrative censoring matters (§1.6) — **fallback**.
+- Y. Romano, E. Patterson, E. J. Candès, "Conformalized quantile regression", NeurIPS 2019 — the single pooled CQR score for the 80 % range (§1.6) — **adopted**.
+- H. Uno, T. Cai, M. J. Pencina, R. B. D'Agostino, L. J. Wei, "On the C-statistics for evaluating overall adequacy of risk prediction procedures with censored survival data", _Stat. Med._ 30(10), 2011 — time-dependent IPCW C-index (§1.8) — **adopted**.
+- E. Graf, C. Schmoor, W. Sauerbrei, M. Schumacher, "Assessment and comparison of prognostic classification schemes for survival data", _Stat. Med._ 18(17–18), 1999 — IPCW integrated Brier score (§1.8) — **adopted**.
+- J. G. Ibrahim, M.-H. Chen, "Power prior distributions for regression models", _Statistical Science_ 15(1), 2000 — discounted transfer of NR delay-attribution history (§1.10) — **adopted** for the NR variant.
+- From Daniel's research doc (Hum's M1 notes; checked there, not here): Nam & Mannering 2000 (hazard-based incident duration, the AFT family); Louie et al. 2017 and Diab & Shalaby 2017 (Toronto subway delay durations); Zilko et al. 2016 and Ghaemi et al. 2018 (railway disruption length, Netherlands); Li, Pereira & Ben-Akiva 2018 (incident duration review); Ishwaran et al. 2008 (random survival forests); Lee et al. 2018 and 2019 (DeepHit, Dynamic-DeepHit) — survival family choice and the order "KM → AFT → richer model" — **background**; forests and deep models not planned at this data volume.
+
+**M2 and M3, loading and left-behind**
+
+- K. Ashok, M. E. Ben-Akiva, "Alternative approaches for real-time estimation and prediction of time-dependent origin–destination flows", _Transportation Science_ 34(1), 2000 — OD deviations from a prior as an autoregressive state (§2.4) — **adopted**, in reduced zonal form.
+- H. J. van Zuylen, L. G. Willumsen, "The most likely trip matrix estimated from traffic counts", _Transportation Research B_ 14(3), 1980 — entropy-maximising prior OD from counts (§2.3) — **adopted**, as an ensemble because the problem is underdetermined.
+- Y. Zhu, H. N. Koutsopoulos, N. H. M. Wilson, "A probabilistic passenger-to-train assignment model based on automated data", _Transportation Research B_ 104, 2017 — assignment of flows to trains with capacity and carry-over (§2.6), and validation on synthetic data (§5) — **adapted** to expected flows without taps.
+- Y. Zhu, H. N. Koutsopoulos, N. H. M. Wilson, "Inferring left behind passengers in congested metro systems from automated data", _Transportation Research C_ 94, 2018 ❓ volume — left-behind as denied boardings (§3.3) — **adapted**: we infer nothing from taps, only simulate.
+- Mu, Wang & Xiong, _Transportation Planning and Technology_ 48(1), 2025 ❓ title (left-behind passengers from automated data) — denied-boarding probabilities under random boarding (§3.3) — **adapted** as a mechanism, not an estimator.
+- A. A. Emerick, A. C. Reynolds, "Ensemble smoother with multiple data assimilation", _Computers & Geosciences_ 55, 2013 — ES-MDA over a lag window (§2.7) — **adopted** after review (S4).
+- G. Gaspari, S. E. Cohn, "Construction of correlation functions in two and three dimensions", _QJRMS_ 125(554), 1999 — localisation taper, here in zone space (§2.7) — **adopted**.
+- S. Talts, M. Betancourt, D. Simpson, A. Vehtari, A. Gelman, "Validating Bayesian inference algorithms with simulation-based calibration", arXiv:1804.06788 — what the simulator can and cannot show (§0.4, §5) — **adopted** after review (S2).
+
+**M4, crowding-aware routing**
+
+- D. Hörcher, D. J. Graham, R. J. Anderson, "Crowding cost estimation with large scale smart card and vehicle location data", _Transportation Research B_ 95, 2017 — in-vehicle time multipliers by seated/standing and density (§4.2) — **adopted**, central scenario; figures to verify ❓.
+- Post-pandemic London crowding valuation, _Transportation_ (2023), doi:10.1007/s11116-023-10420-1 ❓ authors — higher post-pandemic crowding aversion (§4.3) — **adopted** as the upper scenario.
+- M. Wardman, G. Whelan, "Twenty years of rail crowding valuation studies: evidence and lessons from British experience", _Transport Reviews_ 31(3), 2011 — load-factor multipliers for National Rail legs (§4.2) — **adopted**.
+- P. Bansal, D. Hörcher, D. J. Graham, "A dynamic choice model to estimate the user cost of crowding with large-scale transit data", _JRSS-A_ 185(2), 2022 — heterogeneity in crowding aversion, as a user-chosen κ (§4.4) — **inspiration only**: no classes estimated.

@@ -81,6 +81,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/geo
 
+  services/sim:
+    dependencies:
+      '@hum/geo':
+        specifier: workspace:*
+        version: link:../../packages/geo
+
   workers/live:
     devDependencies:
       wrangler:

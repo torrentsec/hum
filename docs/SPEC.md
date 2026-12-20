@@ -362,13 +362,13 @@ we call. The API sits behind a cache (`via: varnish`, `x-cache`,
 
 **Quotas for one poll loop** (free plan, §10):
 
-| Limit                         | Use                                                                                                                                                                                               |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                                                                                                                  |
-| DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, 25 on a Sunday afternoon, + ≈ 1.5 for crowding (§13.2): ≤ 80k/day at a peak all day, less at night; sockets' messages count 1/20 |
-| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                                                                                                                       |
-| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36; crowding fills to ≤ 48 (§13.2)                                                                                                       |
-| TfL                           | ≤ 40 line calls a minute + retries, + ≈ 52 crowding calls (§13.2), constant whatever the audience (§2)                                                                                            |
+| Limit                         | Use                                                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                                                                                                                                                                                         |
+| DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, 25 on a Sunday afternoon, + ≤ 1 for crowding (§13.2: one slice of their own at most): ≤ 75k/day at a Sunday peak all day, less at night (a weekday peak still to measure); sockets' messages count 1/20 |
+| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                                                                                                                                                                                              |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36; crowding fills to ≤ 48 (§13.2)                                                                                                                                                                              |
+| TfL                           | ≤ 40 line calls a minute + retries, + ≈ 52 crowding calls (§13.2), constant whatever the audience (§2)                                                                                                                                                                   |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a
@@ -1148,9 +1148,11 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       its stops; the board is asked for by the primary's id and covers all the
       stops, a line's trains grouped by platform name across them (the feed
       lists Liverpool Street's Elizabeth line platforms A and B under two of
-      its stops). Busyness is the first stop with a value. Destinations read by
-      complex name, and a train ending at the open station reads "Terminates
-      here".
+      its stops; ✅ Moorgate's and Barbican's reached stops list both A and
+      B). Busyness is the complex's own (§13.2). Destinations read by complex
+      name, and a train ending at the open station reads "Terminates here"
+      (`ends` from the DO; names alone would not do: two stations are called
+      Bethnal Green).
     - **Data**: the DO's board for the station, asked for on the live socket
       (`{"type":"station","id"}`, §4.1), or with `GET /station/:naptan` when
       the socket is down or has not answered in 5 s. On the socket an open
@@ -1160,7 +1162,9 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       keeps each line's latest normalised predictions (replaced at each answer,
       kept through a failure; ≈ 10 k objects in all), so the board is a filter
       over the complex's stops and lines: `{ id, now, live, trains: [{ line,
-platform, dest, eta, at }], busy }`, `id` the primary's, `eta` and
+platform, dest, ends, eta, at }], busy }`, `id` the stop asked about (an older
+      client asking by another of the complex's stops still knows its answer),
+      `ends` true when the destination is in the complex, `eta` and
       `at` (the data's receive time) in epoch ms, sorted by `eta`, one entry
       per train (its soonest, matched by vehicle id; DLR trains carry none), at
       most 4 per line and platform, nothing
@@ -1245,35 +1249,51 @@ station is now, next to how busy it usually is at that time.
   0–1, can exceed 1); `timeUtc` lags ≈ 6–9 min. `/crowding/{naptan}/{Mon…Sun}`
   gives the usual day on the same scale, 96 quarter-hour bands.
 - **Polling, inside the slices**: no alarm of its own. When a window is
-  planned, the crowding requests due in it (at most 30) join the packing as
-  small items (0.3 ms each, an estimate until fitted from the step log), so
-  they fill the gaps the lines leave and add a slice only when there is no
-  room; an item counts toward a slice's 12, so a slice stays ≤ 36
-  subrequests. At run time a slice asks for as many requests as it has items:
-  live values first (longest due first), then usual days. One try, 4 s
-  deadline. Only stations on a tube or Elizabeth line are asked. Per station:
-  with data, every 5 min; without, again after 24 h; after a failure, in
-  2 min. The usual day is asked once per London date for each station with
-  data. 260 stations every 5 min ≈ 26 requests a window (52 a minute) + ≈ 260
-  a day, constant whatever the audience; within the key's 500 a minute with the
-  line polls. ✅ Measured before (Preview `cf-poll`, 2026-12-20 16:00–16:25,
-  284 slices): the slices' spare budget was ≈ 3.4 ms a window but in pieces
-  (median 0.22 ms a slice), so using only what was left over gave 2–8
-  requests a window; merges took p50 4 ms, p99 10 ms, so they carry none.
-  The step log counts the requests, so their cost can be fitted as the lines'
-  was.
+  planned (or replanned after a failure, less what it has asked already), the
+  crowding requests due by its end (at most 30) fill the room the lines' slices
+  leave under the budget, as small items (0.3 ms each, an estimate until fitted
+  from the step log), then at most **one** slice of their own: so they cost at
+  most one alarm a window (≤ 2.9 k DO requests a day) however low the budget,
+  and what does not fit waits for the next window. An item counts toward a
+  slice's 12, so a slice stays ≤ 36 subrequests. At run time a slice asks for
+  as many requests as it has items, after its lines' requests (an invocation
+  has six connections; queued behind the lines, a crowding request's timer
+  would run out unsent): live values first (longest due first), then usual
+  days. One try, 4 s deadline. Only stations on a tube or Elizabeth line are
+  asked. Per station: with data, every **10 min**; without, again after 24 h;
+  a station that has had data and says it has none (closed for the night, a
+  fault upstream) after 15 min, doubling up to 24 h; after a failure, in
+  2 min, but after a refusal other than 429 (a 404) in 24 h. The usual day is
+  asked once per London date for each station with data. 260 stations every
+  10 min ≈ 13 requests a window (26 a minute) + ≈ 260 a day, constant whatever
+  the audience; within the key's 500 a minute with the line polls. ✅ Measured
+  before (Preview `cf-poll`, 2026-12-20 16:00–16:25, 284 slices): the slices'
+  spare budget was ≈ 3.4 ms a window but in pieces (median 0.22 ms a slice),
+  so the room alone gave 2–8 requests a window, hence the one slice of their
+  own (12 at the ceiling); merges took p50 4 ms, p99 10 ms, so they carry
+  none. Every 5 min with items packed freely cost ≈ 1.5 extra alarms a window
+  on a Sunday (review: unbounded at the budget floor, and no weekday peak
+  measured), hence the cap and the 10 min. The step log counts the requests,
+  so their cost can be fitted as the lines' was.
 - **Kept in memory**, in the poller: per station, whether it has data, the last
-  ratio and its `timeUtc`, today's usual bands. The checkpoint row (already
-  written each merge) carries which stations have data and their last values,
-  so a restored poller does not ask the 50 stations without data again; the
-  usual days are asked again. No SQLite rows of their own.
+  ratio and its `timeUtc`, when it is next due, today's usual bands. The
+  checkpoint row (already written each merge) carries `[NaPTAN id, has, ratio,
+at, next]` per station asked, by id so a rebuilt network that orders its
+  stations differently cannot give one station another's value; a restored
+  poller keeps each station's turn, so it does not ask the 50 without data
+  again. The usual days are asked again. No SQLite rows of their own. `/health`
+  counts stations with data, without, not asked, fresh and with today's usual
+  day, without a date conversion per station (every merge reports it).
 - **Served** in the station board (§11; `/station/:naptan` and the socket):
   `busy: { now, at, usual } | null`, `now` the ratio, `at` its `timeUtc` (epoch
   ms), `usual` the band of the usual day at `at` (null when not known). Null when
-  the station has no data or its value is over 30 min old.
+  the station has no data or its value is over 30 min old. For a complex
+  (§11), the first of its own stops with a value (the primary first), never a
+  stop it reaches: Barbican's busyness is not Farringdon's.
 - **Words** (TfL's suggested cut-offs ❓): quiet < 0.4, busy 0.4–0.7, very busy
-  ≥ 0.7. The sheet: "Now: busy. Usually quiet at this time." and in its note "How
-  busy: from live station counts at 16:05." Never "crowded" or a number of people:
+  ≥ 0.7. The sheet: "Busy now; usually quiet at this time." (or "Quiet now, as
+  usual at this time.", or "Busy now." without a usual value) and in its note
+  "How busy: an estimate for 16:05." Never "crowded" or a number of people:
   the data is a share of the station's own busiest.
 - Later: a halo on station dots scaled by the ratio (a layer, off by default),
   carried in the snapshot as `busy: [stationIdx, round(ratio × 100)]`, deltas

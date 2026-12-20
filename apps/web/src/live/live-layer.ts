@@ -9,7 +9,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { glowColour } from '../lines.ts';
 import { LiveFeed } from './feed.ts';
 import { Tracks } from './tracks.ts';
-import { makeFrame, TrainStore } from './trains.ts';
+import { type Frame, makeFrame, TrainStore } from './trains.ts';
 import { fetchTrams, placeTrams, TRAM_REFRESH_MS } from './trams.ts';
 
 /** No message for this long: "Live feed paused" and the dots dim (SPEC §4.3). */
@@ -31,6 +31,36 @@ export interface LiveOptions {
   status: (text: string) => void;
   /** The tram timetable file (SPEC §5.6); trams are drawn from it, dimmer. */
   tramsUrl?: string;
+  /** One byte per line (1 shown, 0 hidden), read every frame: the line filter's (SPEC §11). */
+  shown?: Uint8Array;
+}
+
+export interface Paint {
+  palette: readonly (readonly [number, number, number])[];
+  /** Dots before this index are live; the rest are the timetable's trams. */
+  live: number;
+  /** The live feed is paused: its dots dim, the timetable's don't. */
+  paused: boolean;
+  shown?: Uint8Array | undefined;
+}
+
+/**
+ * Fills the core and halo colours (RGBA bytes) for the frame's dots. A hidden
+ * line's dots get alpha 0: the halo blends additively, so they add nothing.
+ */
+export function paintDots(frame: Frame, p: Paint, colours: Uint8Array, halos: Uint8Array): void {
+  for (let i = 0; i < frame.count; i++) {
+    const line = frame.lines[i] ?? 0;
+    const [r, g, b] = p.palette[line] ?? [200, 200, 200];
+    const hidden = p.shown !== undefined && p.shown[line] === 0;
+    const a = hidden ? 0 : (frame.alpha[i] ?? 0) * (p.paused && i < p.live ? 0.5 : 1);
+    const j = 4 * i;
+    colours[j] = halos[j] = r;
+    colours[j + 1] = halos[j + 1] = g;
+    colours[j + 2] = halos[j + 2] = b;
+    colours[j + 3] = Math.round(255 * a);
+    halos[j + 3] = Math.round(70 * a);
+  }
 }
 
 /** Starts the feed and the render loop; returns a stop function. */
@@ -124,16 +154,7 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     }
     // A paused feed dims the live dots; the timetable's trams don't depend on it.
     const paused = lastMessage > 0 && now - lastMessage > PAUSED_MS;
-    for (let i = 0; i < frame.count; i++) {
-      const [r, g, b] = palette[frame.lines[i] ?? 0] ?? [200, 200, 200];
-      const a = (frame.alpha[i] ?? 0) * (paused && i < live ? 0.5 : 1);
-      const j = 4 * i;
-      colours[j] = haloColours[j] = r;
-      colours[j + 1] = haloColours[j + 1] = g;
-      colours[j + 2] = haloColours[j + 2] = b;
-      colours[j + 3] = Math.round(255 * a);
-      haloColours[j + 3] = Math.round(70 * a);
-    }
+    paintDots(frame, { palette, live, paused, shown: options.shown }, colours, haloColours);
     const scale = dotScale(map.getZoom());
     const data = (fill: Uint8Array) => ({
       length: frame.count,

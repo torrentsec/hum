@@ -11,6 +11,72 @@
   <body>
     <main id="map" aria-label="Map of London's rail lines"></main>
     <p id="status" role="status"></p>
+
+    <div class="controls">
+      <button type="button" id="lines-button" popovertarget="lines-panel" hidden>
+        <span>Lines</span> <span id="lines-count" class="count"></span>
+      </button>
+      <button type="button" command="show-modal" commandfor="about">About</button>
+    </div>
+
+    <dialog id="lines-panel" class="panel" popover aria-labelledby="lines-title">
+      <div class="panel-head">
+        <h2 id="lines-title">Lines</h2>
+        <button type="button" popovertarget="lines-panel" popovertargetaction="hide">Close</button>
+      </div>
+      <p class="bulk">
+        <button type="button" id="lines-all">Show all</button>
+        <button type="button" id="lines-none">Hide all</button>
+      </p>
+      <div id="lines-list"></div>
+    </dialog>
+
+    <dialog id="about" class="panel" closedby="any" aria-labelledby="about-title">
+      <div class="panel-head">
+        <h1 id="about-title">About Hum</h1>
+        <form method="dialog">
+          <button autofocus>Close</button>
+        </form>
+      </div>
+      <p>A calm live map of the trains moving across London.</p>
+      <p>
+        Every dot is a train. Its place is an estimate, worked out from live arrival predictions
+        that are refreshed every 30 seconds, and the dots glide between updates, so a train can be a
+        little ahead of or behind where it really is.
+      </p>
+      <p>
+        Trams are drawn from the timetable, as softer dots, because live tram predictions are not
+        available.
+      </p>
+      <p>
+        Lines lets you hide and show lines. The address in your browser keeps the view and the lines
+        you chose, so you can share it.
+      </p>
+      <p>
+        Hum is an independent project, not affiliated with or endorsed by any transport operator.
+      </p>
+      <h2>Data</h2>
+      <ul>
+        <li>Powered by TfL Open Data</li>
+        <li>Contains public sector information licensed under the Open Government Licence v3.0.</li>
+        <li>
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+            >© OpenStreetMap contributors</a
+          >. The line map is derived from OpenStreetMap and published under the Open Database
+          Licence 1.0.
+        </li>
+        <li>
+          Map tiles:
+          <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>
+          <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>
+          Data from
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+            >OpenStreetMap</a
+          >
+        </li>
+      </ul>
+    </dialog>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

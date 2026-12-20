@@ -47,6 +47,12 @@ importers:
       '@deck.gl/mapbox':
         specifier: 9.4.2
         version: 9.4.2(@deck.gl/core@9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.3)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.3))))(@luma.gl/core@9.4.3)(@math.gl/web-mercator@4.1.1)
+      '@oddbird/popover-polyfill':
+        specifier: 0.7.3
+        version: 0.7.3
+      invokers-polyfill:
+        specifier: 1.0.5
+        version: 1.0.5
       maplibre-gl:
         specifier: 6.23.0
         version: 6.23.0
@@ -672,6 +678,9 @@ packages:
   '@math.gl/web-mercator@4.1.1':
     resolution: {integrity: sha512-hQ2wDN2aso9qqG3q2QJLRr3262EHxg+DtSiFQRfVnqIC3wPsVxDHboKtthC2tRBO6iOZRCu/1vnfQr/4hdLYHA==}
 
+  '@oddbird/popover-polyfill@0.7.3':
+    resolution: {integrity: sha512-uOY7RLqS1M12u+EzZHQ8vPSh3NjwDlb4qwJ1WDzQ0inZ14+47Vv0NNs+1Lh4PtX1nLiiCbfJyIxPRHsgBTvhvg==}
+
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
 
@@ -1254,6 +1263,9 @@ packages:
   imurmurhash@0.1.4:
     resolution: {integrity: sha512-JmXMZ6wuvDmLiHEml9ykzqO6lwFbof0GG4IkcGaENdCRDDmMVnny7s5HsIgHCbaq0w2MyPhDqkhTUgS2LU2PHA==}
     engines: {node: '>=0.8.19'}
+
+  invokers-polyfill@1.0.5:
+    resolution: {integrity: sha512-wqu2sY1FTtDeW2v17leUr2F3IyCRlULB7H3uUbw4b5cQzqvrPAr5Y7Afris6VFuK/KiEFJZrM+tvMGSiULNUxQ==}
 
   is-extglob@2.1.1:
     resolution: {integrity: sha512-SbKbANkN603Vi4jEZv49LeVJMn4yGwsbzZworEoyEiutsN3nJYdbO36zfhGJ6QEDpOZIFkDtnq5JRxmvl3jsoQ==}
@@ -2277,6 +2289,8 @@ snapshots:
     dependencies:
       '@math.gl/core': 4.1.1
 
+  '@oddbird/popover-polyfill@0.7.3': {}
+
   '@oxc-project/types@0.163.0': {}
 
   '@poppinss/colors@4.1.6':
@@ -2887,6 +2901,8 @@ snapshots:
   ignore@7.0.18: {}
 
   imurmurhash@0.1.4: {}
+
+  invokers-polyfill@1.0.5: {}
 
   is-extglob@2.1.1: {}
 

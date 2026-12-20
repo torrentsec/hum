@@ -2,7 +2,7 @@ import type { Delta, Snapshot, TrainTuple } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { backoff, liveBase, readFrame, socketUrl } from './feed.ts';
-import { dotScale } from './live-layer.ts';
+import { dotScale, paintDots } from './live-layer.ts';
 import { Tracks } from './tracks.ts';
 import { FADE_IN_MS, FADE_OUT_MS, makeFrame, targetF, TrainStore } from './trains.ts';
 
@@ -265,5 +265,41 @@ describe('feed', () => {
     expect(dotScale(8)).toBe(0.7);
     expect(dotScale(12)).toBeCloseTo(1.06);
     expect(dotScale(18)).toBe(1.6);
+  });
+});
+
+describe('paintDots', () => {
+  const frame = makeFrame(4);
+  frame.count = 3;
+  frame.lines.set([0, 1, 1]);
+  frame.alpha.set([1, 1, 0.5]);
+  const palette = [
+    [255, 0, 0],
+    [0, 0, 255],
+  ] as const;
+  const alphas = (bytes: Uint8Array) => [bytes[3], bytes[7], bytes[11]];
+
+  it('colours each dot by its line, the halo fainter', () => {
+    const core = new Uint8Array(16);
+    const halo = new Uint8Array(16);
+    paintDots(frame, { palette, live: 3, paused: false }, core, halo);
+    expect([...core.subarray(0, 8)]).toEqual([255, 0, 0, 255, 0, 0, 255, 255]);
+    expect(alphas(core)).toEqual([255, 255, 128]);
+    expect(alphas(halo)).toEqual([70, 70, 35]);
+  });
+
+  it('dims only the live dots when the feed is paused', () => {
+    const core = new Uint8Array(16);
+    paintDots(frame, { palette, live: 2, paused: true }, core, new Uint8Array(16));
+    expect(alphas(core)).toEqual([128, 128, 128]);
+  });
+
+  it('leaves out the dots of hidden lines', () => {
+    const core = new Uint8Array(16);
+    const halo = new Uint8Array(16);
+    const shown = Uint8Array.of(1, 0);
+    paintDots(frame, { palette, live: 3, paused: false, shown }, core, halo);
+    expect(alphas(core)).toEqual([255, 0, 0]);
+    expect(alphas(halo)).toEqual([70, 0, 0]);
   });
 });

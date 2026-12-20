@@ -15,7 +15,9 @@ window so the loop cannot die. PR #10 merged 09:06. Then **heavy lines run in pa
 parse and normalise | trips and update, over consecutive alarms; three parts above twice the
 ceiling): CPU p50 3 ms, p90 5 ms, p99 7 ms (was 15), 0.5 % of alarms over 10 ms (was 2 %), none
 killed, ≈ 21 alarms a window (Preview `cf-poll` recreated 09:30, ≈ 500 trains). Production
-unchanged.
+unchanged. Since 11:00 `cf-poll` also sends **gap heat** (SPEC §5.8) and the web preview glows
+it, with the install manifest: ≈ 570 trains, 31 heated segments at 11:10 (28 level 1, 3 level
+2), CPU per alarm unchanged (p50 3, p90 4, p99 6 ms over 611 alarms, all ok).
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -92,8 +94,30 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         polyfills load only where missing (separate 4 KB and 2 KB gzipped chunks); `closedby`
         fallback for Safari. Checked in Chromium on `cf-poll.hum-673.pages.dev` (1280×800 and
         390×844): panel, URL round trip, Esc, light dismiss, focus on Close; screenshot sent.
-  - [ ] Next in Phase 4: PWA manifest and icon, station sheet, heat layer, overlays B5, B1, B2,
-        B3 (B3 needs NR lift credentials for its NR half; B4 needs Darwin).
+  - [x] Installable (SPEC §11), 2026-12-20: `manifest.webmanifest` (standalone, dark colours)
+        and Hum's own icon (two curves and a glowing dot; no roundel or bar), SVG plus 192, 512,
+        maskable 512 and a 180 apple-touch PNG drawn by `tools/render-icons.mjs`. The Pages
+        bundle now embeds binary files as base64. Chromium on `cf-poll`: no installability or
+        manifest errors, every icon 200.
+  - [x] Gap heat (SPEC §5.8), 2026-12-20: tube and DLR only (TfL has no timetable for the
+        Elizabeth line or the Overground). `headways.v1.json` (40 KB gz): timetabled trains per
+        hour on every segment from `/Line/{id}/Timetable/{start}`, four day types
+        (`fetch:headways`, `build:headways`). The DO keeps the last arrival per segment (the
+        tracker's `Arrival.seg`) and at each merge sends `[[seg, level]]` in the snapshot and
+        every delta: level 1 at ≥ 1.5× the expected gap and ≥ 2 min over it, 2 at 2× and 4 min,
+        3 at 3× and 8 min; only on lines TfL answered this window with ≥ 3 trains, inside the
+        timetabled span, gaps counted from the first answer. `/health` `poll.heat` counts per
+        level. The web glows amber, orange, red under the core, follows the line filter, clears
+        when the feed pauses; "Long gaps glow warm" checkbox first in Lines (on; remembered on
+        the device); About explains it. Watching it on `cf-poll` found three faults, all fixed:
+        the Circle line counted twice west of Edgware Road (timetable), no arrival recorded
+        when a train turns back at its terminus (tracker: every terminus approach glowed), and
+        lines seen at well under their plan (Circle 53 %) glowing end to end; now each line's
+        expected gaps are stretched by its **coverage** (arrivals seen / planned, last hour),
+        and below 40 % it shows none. `/health` `poll.arrivals`: counts and coverage per line.
+        Screenshots checked.
+  - [ ] Next in Phase 4: station sheet, overlays B5, B1, B2, B3 (B3 needs NR lift credentials
+        for its NR half; B4 needs Darwin); heat's EWMA of observed gaps (Phase 2b).
 - [ ] **Phase 5 – Polish**: TD berths, perf pass, Lighthouse ≥ 90, accessibility audit (incl. the
       step-free view), error/empty states, overnight mode, production deploy.
 - [ ] **Phase 6 – Rail journey planner** (docs/ROUTING.md, SPEC §16). **Do not start until Phase 5
@@ -338,6 +362,31 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
   ≈ 3 KB more in the main bundle; the polyfills are separate chunks old browsers fetch alone.
 - 2026-12-20 Hidden lines keep a 12 % trace and their stations: the map keeps its shape, and
   a shared link with a few lines still reads as London.
+- 2026-12-20 **App install from a standard manifest only**: no `navigator.install` (the guide
+  marks it volatile, and browsers already offer install from a manifest); the icon is Hum's own
+  drawing, so nothing in it can read as an operator's mark.
+- 2026-12-20 **Gap heat from the timetable alone** (SPEC §5.8): the observed-gap EWMA needs
+  days of history the DO does not keep; trains per hour from the published timetable give the
+  expected gap now, at no request cost (built once, bundled, 195 KB raw).
+- 2026-12-20 **Heat needs ratio and minutes**: 1.5× alone lights every 2-minute line after a
+  late train; "≥ 2 min over" keeps it to waits a rider would notice.
+- 2026-12-20 **No heat without fresh data**: a line TfL did not answer this window, or with
+  fewer than 3 trains, shows none; gaps count from the poller's first answer, so a restart
+  never shows a gap it did not see.
+- 2026-12-20 **The heat switch is a device preference** (`localStorage`), not in the share
+  link: whether someone likes the glow is theirs, not the link's.
+- 2026-12-20 **Gap heat calibrated per line by coverage** (SPEC §5.8): the timetable knows no
+  engineering work and the tracker misses some arrivals; dividing the expected gap by the
+  share of the plan seen keeps local gaps visible without lighting whole lines. Cost: a
+  line-wide disruption softens its own glow (the dots show it).
+- 2026-12-20 **A train turning back at its terminus arrived there**: the tracker ended it and
+  started a new train without an arrival, so terminus approaches never saw a train.
+- 2026-12-20 **README kept current** (Daniel): the public front page; CLAUDE.md now asks for
+  it to be updated with each user-visible change.
+- 2026-12-20 **Circle line counted once at Edgware Road**: TfL lists its going-on to
+  Hammersmith again as a departure (0–7 min after the round-the-loop journey's time back
+  there), which doubled the branch to 12 trains an hour and lit it all day; each return now
+  drops its one nearest onward listing (tfl-api skill, findings).
 
 ## Open questions
 

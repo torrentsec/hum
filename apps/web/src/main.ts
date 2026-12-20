@@ -1,5 +1,6 @@
-// Hum web client. Phase 1: the static dark map with every line (docs/SPEC.md §11).
-// Live trains arrive in Phase 2.
+// Hum web client: the dark map with every line, and the live trains from the
+// live Worker over a WebSocket (docs/SPEC.md §11). The Worker's URL comes from
+// VITE_LIVE_URL at build time (the web app is on Pages; SPEC §15 C2).
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './app.css';
@@ -8,6 +9,8 @@ import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-g
 // MapLibre looks for its worker next to its own module, which bundling moves:
 // ship the (self-contained) worker file as an asset and point MapLibre at it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { liveBase } from './live/feed.ts';
+import { startLive } from './live/live-layer.ts';
 import { addNetworkLayers } from './map-layers.ts';
 import { baseStyle } from './style.ts';
 
@@ -94,6 +97,10 @@ function start(): void {
         if (!net) return;
         addNetworkLayers(map, net);
         document.documentElement.dataset['network'] = net.hash;
+        startLive(map, net, {
+          base: liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin),
+          status: showStatus,
+        });
       })
       .catch(failed);
   });

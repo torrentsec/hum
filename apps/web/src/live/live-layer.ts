@@ -1,0 +1,155 @@
+// Live trains on the map (docs/SPEC.md §11): the feed fills the train store,
+// and each animation frame redraws the dots as two deck.gl scatterplot layers,
+// a soft additive halo under a small core, from reused typed arrays.
+
+import { ScatterplotLayer } from '@deck.gl/layers';
+import { MapboxOverlay } from '@deck.gl/mapbox';
+import type { NetworkFile } from '@hum/geo';
+import type { Map as MapLibreMap } from 'maplibre-gl';
+import { glowColour } from '../lines.ts';
+import { LiveFeed } from './feed.ts';
+import { Tracks } from './tracks.ts';
+import { makeFrame, TrainStore } from './trains.ts';
+
+/** No message for this long: "Live feed paused" and the dots dim (SPEC §4.3). */
+const PAUSED_MS = 90_000;
+
+const rgb = (hex: string): [number, number, number] => [
+  parseInt(hex.slice(1, 3), 16),
+  parseInt(hex.slice(3, 5), 16),
+  parseInt(hex.slice(5, 7), 16),
+];
+
+/** Dot size follows the zoom a little: small over all of London, larger close in. */
+export function dotScale(zoom: number): number {
+  return Math.min(1.6, Math.max(0.7, 0.7 + (zoom - 10) * 0.18));
+}
+
+export interface LiveOptions {
+  base: string;
+  status: (text: string) => void;
+}
+
+/** Starts the feed and the render loop; returns a stop function. */
+export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptions): () => void {
+  const tracks = new Tracks(net);
+  const store = new TrainStore(tracks);
+  const palette = net.lines.map((l) => rgb(glowColour(l.colour)));
+  const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
+  map.addControl(overlay);
+
+  let frame = makeFrame(1024);
+  let colours = new Uint8Array(frame.lines.length * 4);
+  let haloColours = new Uint8Array(frame.lines.length * 4);
+  /** Server clock minus ours, from each frame's `sent`. */
+  let offset: number | null = null;
+  let lastMessage = 0;
+  let mismatch = false;
+  let quiet = false;
+  let state: 'connecting' | 'live' | 'polling' = 'connecting';
+
+  const showStatus = (): void => {
+    const now = Date.now();
+    if (mismatch) options.status('The map has been updated. Reload the page to see live trains.');
+    else if (lastMessage === 0)
+      options.status(state === 'polling' ? 'Live trains are unavailable right now.' : '');
+    else if (now - lastMessage > PAUSED_MS)
+      options.status('Live feed paused. Trains will return shortly.');
+    else if (quiet) options.status('All quiet: no trains are running right now.');
+    else options.status('');
+  };
+
+  const feed = new LiveFeed(options.base, {
+    onState: (s) => {
+      state = s;
+      showStatus();
+    },
+    onEvent: (event) => {
+      const now = Date.now();
+      if (event.sent !== null) {
+        const sample = event.sent - now;
+        offset = offset === null ? sample : offset + 0.2 * (sample - offset);
+      }
+      if (event.type === 'snapshot') {
+        mismatch = event.net !== net.hash;
+        if (mismatch) {
+          showStatus();
+          return;
+        }
+        store.reset(event.snap, now);
+        quiet = event.snap.quiet === true;
+      } else {
+        if (mismatch) return;
+        store.apply(event.delta, now);
+        quiet = event.delta.quiet === true;
+      }
+      lastMessage = now;
+      showStatus();
+    },
+  });
+  feed.start();
+  const statusTimer = setInterval(showStatus, 10_000);
+
+  let raf = 0;
+  const draw = (): void => {
+    raf = requestAnimationFrame(draw);
+    const now = Date.now();
+    frame = store.frame(now, now + (offset ?? 0), frame);
+    if (colours.length < frame.lines.length * 4) {
+      colours = new Uint8Array(frame.lines.length * 4);
+      haloColours = new Uint8Array(frame.lines.length * 4);
+    }
+    const dim = lastMessage > 0 && now - lastMessage > PAUSED_MS ? 0.5 : 1;
+    for (let i = 0; i < frame.count; i++) {
+      const [r, g, b] = palette[frame.lines[i] ?? 0] ?? [200, 200, 200];
+      const a = (frame.alpha[i] ?? 0) * dim;
+      const j = 4 * i;
+      colours[j] = haloColours[j] = r;
+      colours[j + 1] = haloColours[j + 1] = g;
+      colours[j + 2] = haloColours[j + 2] = b;
+      colours[j + 3] = Math.round(255 * a);
+      haloColours[j + 3] = Math.round(70 * a);
+    }
+    const scale = dotScale(map.getZoom());
+    const data = (fill: Uint8Array) => ({
+      length: frame.count,
+      attributes: {
+        getPosition: { value: frame.positions, size: 2 },
+        getFillColor: { value: fill, size: 4, normalized: true },
+      },
+    });
+    overlay.setProps({
+      layers: [
+        new ScatterplotLayer({
+          id: 'train-halo',
+          data: data(haloColours),
+          radiusUnits: 'pixels',
+          getRadius: 9 * scale,
+          stroked: false,
+          parameters: {
+            depthCompare: 'always',
+            blendColorOperation: 'add',
+            blendColorSrcFactor: 'src-alpha',
+            blendColorDstFactor: 'one',
+          },
+        }),
+        new ScatterplotLayer({
+          id: 'train-core',
+          data: data(colours),
+          radiusUnits: 'pixels',
+          getRadius: 2.8 * scale,
+          stroked: false,
+          parameters: { depthCompare: 'always' },
+        }),
+      ],
+    });
+  };
+  raf = requestAnimationFrame(draw);
+
+  return () => {
+    cancelAnimationFrame(raf);
+    clearInterval(statusTimer);
+    feed.stop();
+    map.removeControl(overlay);
+  };
+}

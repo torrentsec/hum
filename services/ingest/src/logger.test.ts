@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { TflLogger } from './logger.ts';
+import { TflLogger, type ArrivalsHook } from './logger.ts';
 import { decodeFile } from './obs/format.ts';
 import { ObsWriter } from './obs/writer.ts';
 import type { FetchFn } from './tfl/client.ts';
@@ -67,6 +67,55 @@ function run(failing: string[]) {
   );
   return { root, writer, logger, lines };
 }
+
+describe('TflLogger arrivals hook', () => {
+  const make = (hook: ArrivalsHook) => {
+    const root = mkdtempSync(join(tmpdir(), 'hum-hook-'));
+    const lines: string[] = [];
+    const writer = new ObsWriter(root, STREAMS);
+    const logger = new TflLogger(
+      writer,
+      {
+        base: 'https://api.example.test',
+        key: KEY,
+        timeoutMs: 1000,
+        fetchFn: fakeFetch(new Set(['dlr'])),
+        now: () => T,
+      },
+      collect(lines),
+      hook,
+    );
+    return { root, writer, logger, lines };
+  };
+
+  it('hands the hook every mode response once per tick, without fetching again', async () => {
+    const seen: { tickMs: number; modes: string[]; ok: boolean[] }[] = [];
+    const { logger } = make((tickMs, responses) => {
+      seen.push({
+        tickMs,
+        modes: responses.map((r) => r.mode),
+        ok: responses.map((r) => r.fetched.ok),
+      });
+      return Promise.resolve();
+    });
+    await logger.tick(T);
+    expect(seen).toEqual([
+      {
+        tickMs: T,
+        modes: ['tube', 'dlr', 'overground', 'elizabeth-line', 'tram'],
+        ok: [true, false, true, true, true],
+      },
+    ]);
+  });
+
+  it('still logs when the hook fails', async () => {
+    const { root, writer, logger, lines } = make(() => Promise.reject(new Error('engine down')));
+    await logger.tick(T);
+    writer.recover(T + 300_000);
+    expect(readTfl(root).filter((r) => r.kind === 'q')).toHaveLength(5);
+    expect(lines).toContain('ERROR arrivals hook failed: engine down');
+  });
+});
 
 describe('TflLogger.tick', () => {
   it('logs every mode, one query row per response, and status on the first tick', async () => {

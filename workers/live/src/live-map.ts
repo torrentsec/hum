@@ -1,0 +1,238 @@
+// The Durable Object "london" (docs/SPEC.md §4.2): stores the latest snapshot
+// and fans each push out to every WebSocket. No alarm, no upstream calls, no
+// engine. Uses the Hibernation API, so idle sockets cost nothing.
+
+import { DurableObject } from 'cloudflare:workers';
+import {
+  bearer,
+  corsHeaders,
+  decide,
+  deltaFrame,
+  helloFrame,
+  MAX_PUSH_BYTES,
+  originAllowed,
+  parseEnvelope,
+  parseOrigins,
+  tokenMatches,
+  type Head,
+} from './protocol.ts';
+
+/** The one secret, set with `wrangler secret put` (never in config). */
+export type LiveEnv = Env & { INGEST_TOKEN?: string; ORIGINS?: string };
+
+/** A socket may ask for a resync at most this often. */
+const RESYNC_EVERY_MS = 5_000;
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
+  });
+
+function parseOr(text: string | null, fallback: unknown): unknown {
+  if (text === null) return fallback;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return fallback;
+  }
+}
+
+interface Attachment {
+  lastResync: number;
+}
+
+export class LiveMap extends DurableObject<LiveEnv> {
+  private readonly sql: SqlStorage;
+  private head: Head | null = null;
+  private loaded = false;
+
+  constructor(ctx: DurableObjectState, env: LiveEnv) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS snapshot (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      seq INTEGER NOT NULL, ts INTEGER NOT NULL, net TEXT NOT NULL, boot INTEGER NOT NULL,
+      body TEXT NOT NULL)`);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    // Answered by the runtime without waking the object.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  private load(): Head | null {
+    if (this.loaded) return this.head;
+    this.loaded = true;
+    const row = this.sql
+      .exec<{
+        seq: number;
+        ts: number;
+        net: string;
+        boot: number;
+        body: string;
+      }>('SELECT seq, ts, net, boot, body FROM snapshot WHERE id = 1')
+      .toArray()[0];
+    this.head = row
+      ? { seq: row.seq, ts: row.ts, net: row.net, boot: row.boot, snap: row.body }
+      : null;
+    return this.head;
+  }
+
+  private meta(key: string): string | null {
+    const row = this.sql
+      .exec<{ value: string }>('SELECT value FROM meta WHERE key = ?', key)
+      .toArray()[0];
+    return row?.value ?? null;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const origins = parseOrigins(this.env.ORIGINS);
+    const origin = request.headers.get('origin');
+    switch (`${request.method} ${url.pathname}`) {
+      case 'POST /ingest':
+        return this.ingest(request);
+      case 'GET /ws':
+        if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+          return json({ error: 'expected a WebSocket upgrade' }, 426);
+        }
+        if (!originAllowed(origin, origins)) return json({ error: 'origin not allowed' }, 403);
+        return this.openSocket();
+      case 'GET /snapshot':
+        return this.snapshot(request, corsHeaders(origin, origins));
+      case 'GET /health':
+        return this.health(corsHeaders(origin, origins));
+      default:
+        return json({ error: 'not found' }, 404);
+    }
+  }
+
+  private async ingest(request: Request): Promise<Response> {
+    if (
+      !(await tokenMatches(bearer(request.headers.get('authorization')), this.env.INGEST_TOKEN))
+    ) {
+      return json({ error: 'unauthorised' }, 401);
+    }
+    const length = Number(request.headers.get('content-length') ?? 0);
+    if (length > MAX_PUSH_BYTES) return json({ error: 'too large' }, 413);
+    const text = await request.text();
+    if (text.length > MAX_PUSH_BYTES) return json({ error: 'too large' }, 413);
+    const envelope = parseEnvelope(text);
+    if (typeof envelope === 'string') return json({ error: envelope }, 400);
+
+    const head = this.load();
+    const action = decide(head, envelope);
+    if (action === 'stale') return json({ error: 'stale', seq: head?.seq ?? null }, 409);
+
+    // The snapshot's own `ts` (position time) is near its start; avoid parsing ~20 KB.
+    const ts = Number(/^\{[^{[]*?"ts":(\d+)/.exec(envelope.snap)?.[1] ?? envelope.sent);
+    const next: Head = {
+      seq: envelope.seq,
+      ts,
+      net: envelope.net,
+      boot: envelope.boot,
+      snap: envelope.snap,
+    };
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO snapshot (id, seq, ts, net, boot, body) VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, ts = excluded.ts, net = excluded.net,
+       boot = excluded.boot, body = excluded.body`,
+      next.seq,
+      next.ts,
+      next.net,
+      next.boot,
+      next.snap,
+    );
+    this.sql.exec(
+      'INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?), (?, ?), (?, ?)',
+      'lastPush',
+      String(now),
+      'health',
+      JSON.stringify(envelope.health),
+      'overlays',
+      JSON.stringify(envelope.overlays),
+    );
+    this.head = next;
+    this.loaded = true;
+
+    const frame = action === 'full' ? helloFrame(next, now) : deltaFrame(envelope.delta, now);
+    let sent = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(frame);
+        sent++;
+      } catch {
+        // A socket closing mid-send; the runtime cleans it up.
+      }
+    }
+    return json({ ok: true, action, sockets: sent });
+  }
+
+  private openSocket(): Response {
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ lastResync: 0 } satisfies Attachment);
+    const head = this.load();
+    if (head) server.send(helloFrame(head, Date.now()));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof message !== 'string' || message.length > 256) return;
+    let type: unknown;
+    try {
+      type = (JSON.parse(message) as { type?: unknown }).type;
+    } catch {
+      return;
+    }
+    if (type !== 'resync') return;
+    const now = Date.now();
+    const att = (ws.deserializeAttachment() as Attachment | null) ?? { lastResync: 0 };
+    if (now - att.lastResync < RESYNC_EVERY_MS) return;
+    ws.serializeAttachment({ lastResync: now } satisfies Attachment);
+    const head = this.load();
+    if (head) ws.send(helloFrame(head, now));
+  }
+
+  override webSocketClose(ws: WebSocket, code: number): void {
+    // 1005/1006 carry no code a client may echo back.
+    ws.close(code === 1005 || code === 1006 ? 1000 : code, 'bye');
+  }
+
+  private snapshot(request: Request, cors: Record<string, string>): Response {
+    const head = this.load();
+    if (!head) return json({ error: 'no data yet' }, 503, cors);
+    const etag = `"${head.boot.toString(36)}-${String(head.seq)}"`;
+    const headers = {
+      ...cors,
+      etag,
+      'cache-control': 'public, max-age=5',
+      'content-type': 'application/json',
+    };
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(head.snap, { headers });
+  }
+
+  private health(cors: Record<string, string>): Response {
+    const head = this.load();
+    const lastPush = Number(this.meta('lastPush') ?? 0);
+    const now = Date.now();
+    const ingest = parseOr(this.meta('health'), null);
+    return json(
+      {
+        ok: head !== null && now - lastPush < 90_000,
+        lastPush: lastPush || null,
+        ageS: lastPush ? Math.round((now - lastPush) / 1000) : null,
+        seq: head?.seq ?? null,
+        net: head?.net ?? null,
+        sockets: this.ctx.getWebSockets().length,
+        ingest,
+      },
+      200,
+      cors,
+    );
+  }
+}

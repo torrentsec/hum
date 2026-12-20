@@ -1,7 +1,10 @@
 # Run on the home server from this directory:  docker compose build --pull && docker compose up -d
 services:
   ingest:
-    build: .
+    # The image needs the engine and the network file from the rest of the repo.
+    build:
+      context: ../..
+      dockerfile: services/ingest/Dockerfile
     restart: unless-stopped
     # Lets an in-flight tick (up to 8 s of fetches) finish and reach the spool.
     stop_grace_period: 30s

@@ -5,7 +5,12 @@
   "type": "module",
   "description": "Home-server container: arrivals polling, rail movement feeds, position engines and history log; pushes snapshots to the live Worker.",
   "scripts": {
+    "dev": "node src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@hum/engine": "workspace:*",
+    "@hum/geo": "workspace:*"
   }
 }

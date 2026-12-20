@@ -1,7 +1,11 @@
 # services/ingest
 
-The home-server side of Hum (docs/SPEC.md §3, §4.2, §14). Today it runs only the
-**interim logger** (SPEC §14.1, Q8):
+The home-server side of Hum (docs/SPEC.md §3, §4.2, §14). It runs the **logger**
+(SPEC §14.1, Q8) and, once `INGEST_URL` and `INGEST_TOKEN` are set in `.env`, the
+**live engine** on the same fetches: every 30 s it positions every train and
+pushes the snapshot to the live Worker (SPEC §4.2). Without them it only logs.
+
+The logger writes:
 
 - every 30 s, every arrivals prediction for tube, DLR, Overground, Elizabeth line
   and trams;
@@ -24,7 +28,7 @@ Needs Docker with Compose ≥ 2.24.
 git clone https://github.com/torrentsec/hum.git && cd hum   # or: git pull
 git checkout claude/bold-thompson-ve5z90                    # main, once PR #2 is merged
 cd services/ingest
-cp env.example .env       # optional for the logger: add TFL_APP_KEY
+cp env.example .env       # TFL_APP_KEY optional; INGEST_URL + INGEST_TOKEN turn on the push
 mkdir -p data             # must be writable by uid 1000, the container's user
 docker compose build --pull && docker compose up -d
 ```
@@ -32,7 +36,11 @@ docker compose build --pull && docker compose up -d
 ## Check it
 
 - `docker compose ps` shows `healthy` within about 2 minutes.
-- `docker compose logs --tail 20` prints `wrote obs/tfl/…` every 5 minutes.
+- `docker compose logs --tail 20` prints `wrote obs/tfl/…` every 5 minutes, and
+  `live push on: network …` at start when the push is configured. A push that
+  keeps failing logs `push failed …` once, then every 20th time.
+- `curl -s https://<worker-host>/health` shows the last push's age and the
+  engine's counts (trains per mode, dropped predictions, engine time).
 - `ls data/obs/tfl/$(date -u +%Y/%m/%d)/` lists the day's files, and `du -sh data/obs`
   shows the space used.
 - If the container keeps restarting with `cannot write to /data`, run
@@ -53,6 +61,8 @@ docker compose build --pull && docker compose up -d
   restart: both are kept, nothing is overwritten. A `data/spool/…/*.bad` file is a
   spool that could not be finished after 10 tries; it is kept for inspection.
 - Stop: `docker compose down`. The data stays in `data/`.
+- `data/tracker.json` holds the engine's train state, so a restart within 5 min
+  keeps train ids; an older file (or one from another network build) is ignored.
 
 ## Notes
 

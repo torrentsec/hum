@@ -40,6 +40,11 @@ export function luminance(hex: string): number {
 /** A black line (Northern) would vanish on the dark map: it keeps its colour and glows grey. */
 const DARK_LINE_GLOW = '#8a9099';
 
+/** The line's glow colour, also used for its train dots. */
+export function glowColour(colour: string): string {
+  return luminance(colour) < 0.02 ? DARK_LINE_GLOW : colour;
+}
+
 function positions(flat: readonly number[]): Position[] {
   const out: Position[] = [];
   for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
@@ -55,7 +60,7 @@ export function linesGeoJson(net: NetworkFile): FeatureCollection<MultiLineStrin
       id: line.id,
       mode: line.mode,
       colour: line.colour,
-      glow: luminance(line.colour) < 0.02 ? DARK_LINE_GLOW : line.colour,
+      glow: glowColour(line.colour),
       order: ORDER[line.mode],
     },
     geometry: {

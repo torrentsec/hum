@@ -4,7 +4,7 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 ## Current status
 
-**Phase 2 has started (2026-12-19)**. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
+**Phase 2.3 is done (2026-12-19)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
 in PR #3. Worker Preview `phase-1` of `hum-live` is live on workers.dev (static map only, assets
 embedded as a stopgap; see decisions). Phase 0 and the interim logger were merged in
@@ -40,9 +40,15 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         ≤ 2.5 % new ids and ≤ 2.1 % gone per poll, no backwards moves.
         `parseLocation()` (§5.9, every recorded class), snapshot + delta encoders (§8: whole
         London 6.8 KB gzipped), tracker save/restore keyed by network hash.
-        Next: 2.3, wiring the engine into `services/ingest` and the push to the DO.
-  - [ ] 2.3 Push envelope → DO store + fan-out (CPU measured against the 10 ms limit), WebSocket,
-        client animation (SPEC §4, §8, §11). Engine rows join the log. Tram timetable dots (Q6).
+  - [x] 2.3 Push envelope → DO store + fan-out, WebSocket, client animation (SPEC §4, §8, §11).
+        Done 2026-12-19: ingest runs the engine on the logger's own fetches (45 ms per tick,
+        state in `data/tracker.json`) and pushes with one retry; the DO checks token, size,
+        `boot` and `seq`, stores the snapshot in SQLite and fans deltas out over hibernating
+        sockets; the web app draws deck.gl dots that glide, never go backwards and fade in and
+        out. Verified end to end locally against live TfL (hello 484 trains, delta 294).
+        Previews deployed: Worker `phase-2` and Pages branch `phase-2`. Left for later in
+        Phase 2: engine rows in the log (`tt`), tram timetable dots (Q6), DO CPU from the
+        dashboard metrics once real traffic exists.
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
   - Checkpoint: preview URL.
 - [ ] **Phase 2b – Replay and first algorithms** (needs ≈ 3 normal days of logs; RESEARCH.md):
@@ -84,9 +90,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 1. Daniel reviews the Phase 1 checkpoint (PR screenshots) and starts the interim logger on the
    OptiPlex (README steps) if not yet running.
-2. Phase 2.3: run the engine in `services/ingest` each tick (tracker state in its SQLite),
-   push the envelope to the DO (`/ingest`, needs `INGEST_TOKEN` from Daniel for a deployed
-   Preview; local `wrangler dev` can use a test token), WebSocket fan-out, client animation.
+2. Phase 2 checkpoint: Daniel sets `INGEST_TOKEN` on the `phase-2` Worker Preview (and in
+   `services/ingest/.env` with `INGEST_URL`), then the Pages preview shows live trains
+   (deploy skill, "Worker secrets"). Then tram timetable dots and engine rows in the log.
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
 3. Small geo follow-ups (not blocking): re-run `fetch:osm` when Overpass answers, so the query's
@@ -94,6 +100,19 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
    track (District/Circle/H&C) in Phase 5's visual pass.
 
 ## Decisions (one line each, with rationale)
+
+- 2026-12-19 **Web app on Cloudflare Pages** (Daniel's request; was C2, same Worker): project
+  `hum` (`hum-673.pages.dev`), Worker keeps only the live routes, `ORIGINS` limits browsers.
+- 2026-12-19 **`seq` = tick slot, `boot` = ingest start**: a skipped tick is a visible gap
+  (client resyncs) and a restarted ingest makes the DO send fresh hellos, so no client keeps
+  ghosts from an encoder that started over.
+- 2026-12-19 **Tracker state in a JSON file**, replaced atomically each tick, ignored after
+  5 min: SPEC's SQLite table waits for the learned headways, which need queries.
+- 2026-12-19 **Client chase is a first-order lag, not a spring**: a spring overshoots, which
+  reads as moving backwards; the target uses the encoder's own extrapolation (SPEC §11).
+- 2026-12-19 **Preview deploys from a cloud session**: the proxy replaces upload JWTs, so the
+  Pages preview ships one `_worker.js` with the assets embedded via the deployments API
+  (deploy skill). Daniel's own `wrangler pages deploy` uploads real static assets.
 
 - 2026-12-19 **Checkpoint answers** (SPEC §15): $0 (Q1), names as plain text (Q2), official line
   colours (Q3), NROD + RDM fused (Q4), tram timetable dots (Q6), 90-day logs (Q7), interim
@@ -227,8 +246,13 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - **When he wants it live**: production deploy of the static map, from his machine:
   `pnpm --filter @hum/web build && pnpm --filter @hum/live exec wrangler deploy`. Say whether the
   `hum` Worker he made in the dashboard (15:44, Hello World, workers.dev off) is meant for Hum.
-- Phase 2.3: `INGEST_TOKEN` (`openssl rand -base64 32`) in `services/ingest/.env` and as a
-  Wrangler secret. (The Cloudflare credential for previews is saved on the `hum` environment.)
+- **Phase 2 checkpoint**: an `INGEST_TOKEN` (`openssl rand -hex 32`; the Worker refuses
+  anything under 32 characters) set on the Preview with
+  `pnpm --filter @hum/live exec wrangler preview secret put INGEST_TOKEN --name phase-2`, and in
+  `services/ingest/.env` with `INGEST_URL=https://phase-2-hum-live.<subdomain>.workers.dev/ingest`.
+  The guard hook stops Claude from setting Worker secrets, Previews included. Production later:
+  `wrangler secret put INGEST_TOKEN` and the production `INGEST_URL`. The narrower Cloudflare
+  token now needs Cloudflare Pages · Edit as well as Workers Scripts · Edit.
 - Phase 3: **register now for both** NROD and the Rail Data Marketplace (Darwin) (Q4; it takes
   days); 2–3 weekdays of TRUST recording (`ingest record`) before the NR geo build.
 - Phase 4: Network Rail station-lift API credentials (B3).

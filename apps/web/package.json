@@ -12,9 +12,13 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@deck.gl/core": "9.4.2",
+    "@deck.gl/layers": "9.4.2",
+    "@deck.gl/mapbox": "9.4.2",
     "maplibre-gl": "6.23.0"
   },
   "devDependencies": {
+    "@hum/engine": "workspace:*",
     "@hum/geo": "workspace:*",
     "@types/geojson": "7946.0.16",
     "vite": "8.4.4"

@@ -1,8 +1,9 @@
 // Gap heat (docs/SPEC.md §5.8): per directed segment, a level 0–3 from the time
 // since a train last completed it, against the timetable's headway for this
 // hour, stretched by how much of the line's planned service was seen in the last
-// hour (line calibration). The learned per-segment EWMA is Phase 2b. Pure: `now`
-// is passed in, arrivals come from the tracker.
+// hour (line calibration), and only on segments the feed is seen to cover
+// (segment guard). The learned per-segment EWMA is Phase 2b. Pure: `now` is
+// passed in, arrivals come from the tracker.
 
 import type { HeadwayDay, HeadwayFile } from '@hum/geo';
 import type { Network } from './network.ts';
@@ -101,6 +102,10 @@ const MIN_PLANNED = 10;
 export const MIN_COVERAGE = 0.4;
 /** The longest step between two `levels` calls counted as planned time (a stalled loop adds nothing). */
 const MAX_STEP_MS = 60_000;
+/** Segment guard (§5.8): each segment's seen and planned counts decay with this time constant. */
+const SEG_TAU_MS = 3 * 3_600_000;
+/** Planned arrivals (decayed) a segment needs before it may glow. */
+export const MIN_SEG_PLANNED = 4;
 
 export class GapHeat {
   private readonly net: Network;
@@ -113,16 +118,24 @@ export class GapHeat {
   private readonly seen: Float64Array;
   private readonly planned: Float64Array;
   private readonly bucket: Float64Array;
+  /** Per segment, arrivals seen and planned, decayed with `SEG_TAU_MS` (segment guard). */
+  private readonly segSeen: Float64Array;
+  private readonly segPlanned: Float64Array;
+  private readonly guard: boolean;
   private lastLevels = NaN;
 
-  constructor(net: Network, hw: Headways) {
+  /** `guard: false` turns the segment guard off (tests that look at plain gaps). */
+  constructor(net: Network, hw: Headways, guard = true) {
     this.net = net;
     this.hw = hw;
+    this.guard = guard;
     this.last = new Float64Array(net.segments.length).fill(NaN);
     this.since = new Float64Array(net.lines.length).fill(NaN);
     this.seen = new Float64Array(COVER_BUCKETS * net.lines.length);
     this.planned = new Float64Array(COVER_BUCKETS * net.lines.length);
     this.bucket = new Float64Array(COVER_BUCKETS).fill(-1);
+    this.segSeen = new Float64Array(net.segments.length);
+    this.segPlanned = new Float64Array(net.segments.length);
   }
 
   /** A line's data arrived at `at`: gaps on it count from its first answer, never from before. */
@@ -134,6 +147,7 @@ export class GapHeat {
     for (const a of arrivals) {
       const prev = this.last[a.seg];
       if (prev !== undefined && !(prev >= a.at)) this.last[a.seg] = a.at;
+      if (a.seg < this.segSeen.length) this.segSeen[a.seg] = (this.segSeen[a.seg] ?? 0) + 1;
       const slot = this.slot(a.at);
       if (slot < 0) continue;
       const i = slot * this.net.lines.length + a.line;
@@ -159,6 +173,24 @@ export class GapHeat {
     return planned >= MIN_PLANNED ? seen / planned : null;
   }
 
+  /**
+   * Whether the feed is seen to cover segment `s` (§5.8, segment guard): at
+   * least `MIN_SEG_PLANNED` planned and `MIN_COVERAGE` of them seen, decayed.
+   */
+  observed(s: number): boolean {
+    if (!this.guard) return true;
+    const planned = this.segPlanned[s] ?? 0;
+    return planned >= MIN_SEG_PLANNED && (this.segSeen[s] ?? 0) >= MIN_COVERAGE * planned;
+  }
+
+  /** Segments with enough planned but too little seen: the feed's blind spots. */
+  blind(): number[] {
+    const out: number[] = [];
+    for (let s = 0; s < this.segPlanned.length; s++)
+      if ((this.segPlanned[s] ?? 0) >= MIN_SEG_PLANNED && !this.observed(s)) out.push(s);
+    return out;
+  }
+
   /** Non-zero levels, `[seg, level]` in segment order. */
   levels(now: number, lines: LineState): [number, number][] {
     const step = Number.isNaN(this.lastLevels)
@@ -181,12 +213,18 @@ export class GapHeat {
 
     // Planned arrivals since the last call, on lines TfL answered for.
     const slot = this.slot(now);
-    if (slot >= 0 && step > 0) {
+    if (step > 0) {
       const nLines = this.net.lines.length;
+      const decay = Math.exp(-step / SEG_TAU_MS);
       this.net.segments.forEach((seg, s) => {
+        this.segSeen[s] = (this.segSeen[s] ?? 0) * decay;
+        this.segPlanned[s] = (this.segPlanned[s] ?? 0) * decay;
         if (!state[seg.line]?.fresh || Number.isNaN(this.since[seg.line] ?? NaN)) return;
+        const add = (inSpan(s) * step) / 3_600_000;
+        this.segPlanned[s] = (this.segPlanned[s] ?? 0) + add;
+        if (slot < 0) return;
         const i = slot * nLines + seg.line;
-        this.planned[i] = (this.planned[i] ?? 0) + (inSpan(s) * step) / 3_600_000;
+        this.planned[i] = (this.planned[i] ?? 0) + add;
       });
     }
 
@@ -202,7 +240,7 @@ export class GapHeat {
     this.net.segments.forEach((seg, s) => {
       const c = scale[seg.line] ?? 0;
       const perHour = inSpan(s);
-      if (c === 0 || perHour === 0) return;
+      if (c === 0 || perHour === 0 || !this.observed(s)) return;
       const arrived = this.last[s] ?? NaN;
       const start = Math.max(
         Number.isNaN(arrived) ? -Infinity : arrived,

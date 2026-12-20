@@ -709,6 +709,19 @@ the timetable prior alone; the learned EWMA waits for Phase 2b (it needs the
   gives `c` per line. The cost: a disruption across a whole line lowers `c` and
   with it the glow; heat shows local gaps, the line's dots (and Phase 4 line
   status) the rest.
+- **Segment guard** (2026-12-20): the feed has blind spots. ✅ TfL lists a train
+  leaving a terminus only once it is a station or two out (Piccadilly at
+  Cockfosters: no westbound prediction at Oakwood at all), so the tracker never
+  sees a train complete the first segments out, and they glowed all day. Each
+  segment counts its own arrivals seen and planned (planned only while its line
+  is fresh), both decaying with a 3-hour time constant; it glows only once it
+  has ≥ 4 planned and has seen ≥ 40 % of them. A blind spot sits near 0 %. A
+  real stop on a well-seen segment drops it below 40 % only after about 2¾ hours
+  on a line watched all day (e^(−t/3 h) < 0.4; about 1¾ hours when only two
+  hours were watched), by when the line status says more. The cost: after a
+  restart, no heat on a segment until 4 of its trains were planned and seen (8
+  min at 30 an hour, 40 min at 6), and none on segments under 1⅓ an hour.
+  `/health poll.blind` lists the segments held back.
 - **Suppressed** for a line with < 3 trains on it, and for a line whose data is
   not fresh this window (TfL failed or it coasted): no new arrivals would read as
   a gap. Trams (timetable only, §5.6) never get gap heat.

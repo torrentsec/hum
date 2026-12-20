@@ -75,9 +75,22 @@ describe('GapHeat', () => {
   const fine = () => ({ fresh: true, trains: 5 });
   const arrive = (seg: number, at: number) => ({ train: 1, line: 0, station: 0, seg, at });
 
+  /**
+   * Half an hour of merges every 30 s up to `until`, every segment completed
+   * every 2 min as planned: the segment guard has seen enough of each.
+   */
+  function warm(h: GapHeat, until: number): void {
+    h.answered(0, until - 30 * MIN);
+    for (let k = 0; k <= 60; k++) {
+      const t = until - 30 * MIN + k * 30_000;
+      if (k % 4 === 0) h.arrived([0, 1, 2, 3].map((s) => arrive(s, t)));
+      h.levels(t, fine);
+    }
+  }
+
   it('heats a segment by the time since its last train', () => {
     const h = new GapHeat(net, hw());
-    h.answered(0, T - 60 * MIN);
+    warm(h, T - 13 * MIN);
     h.arrived([
       arrive(0, T - 1 * MIN),
       arrive(1, T - 5 * MIN),
@@ -93,25 +106,37 @@ describe('GapHeat', () => {
 
   it('never goes back to an older arrival', () => {
     const h = new GapHeat(net, hw());
-    h.answered(0, T - 60 * MIN);
+    warm(h, T - 21 * MIN);
     h.arrived([arrive(0, T - 1 * MIN)]);
     h.arrived([arrive(0, T - 20 * MIN)]);
     for (const s of [1, 2, 3]) h.arrived([arrive(s, T)]);
     expect(h.levels(T, fine)).toEqual([]);
   });
 
-  it('counts from when the line first answered, never from before', () => {
+  it('shows nothing before the line answered or a segment was seen', () => {
     const h = new GapHeat(net, hw());
     expect(h.levels(T, fine)).toEqual([]); // never answered
-    h.answered(0, T - 3 * MIN);
-    h.answered(0, T); // only the first answer counts
-    expect(h.levels(T, fine)).toEqual([]);
-    expect(h.levels(T + 3 * MIN, fine).map(([, l]) => l)).toEqual([2, 2, 2, 2]); // 6 min
+    h.answered(0, T);
+    h.answered(0, T + MIN); // only the first answer counts
+    // Twenty minutes of merges; trains complete segments 0–2 until T + 12 min, 3 never.
+    for (let k = 0; k <= 40; k++) {
+      const t = T + k * 30_000;
+      if (k % 4 === 0 && k <= 24) h.arrived([0, 1, 2].map((s) => arrive(s, t)));
+      h.levels(t, fine);
+    }
+    // 10 planned each by T + 20 min: 0–2 were seen 7 times, 3 never.
+    expect(h.blind()).toEqual([3]);
+    // 21 of 40 seen on the line stretches 2 min to 3.8: 8½ min is level 2.
+    expect(h.levels(T + 20 * MIN + 30_000, fine)).toEqual([
+      [0, 2],
+      [1, 2],
+      [2, 2],
+    ]);
   });
 
   it('is calm for a stale line or one with few trains', () => {
     const h = new GapHeat(net, hw());
-    h.answered(0, T - 60 * MIN);
+    warm(h, T - 20 * MIN);
     expect(h.levels(T, () => ({ fresh: false, trains: 5 }))).toEqual([]);
     expect(h.levels(T, () => ({ fresh: true, trains: 2 }))).toEqual([]);
     expect(h.levels(T, fine)).toHaveLength(4);
@@ -121,15 +146,81 @@ describe('GapHeat', () => {
     const table = hw();
     const h = new GapHeat(net, table);
     h.answered(0, T - 600 * MIN);
+    warm(h, T - 20 * MIN);
     // 04:30: before the first train (05:00).
     expect(h.levels(Date.parse('2026-12-21T04:30:00Z'), fine)).toEqual([]);
-    // 05:03: counts from the first timetabled train, not from the night before.
-    expect(h.levels(Date.parse('2026-12-21T05:03:00Z'), fine)).toEqual([]);
     // 01:00 the next morning: after the last train (00:30).
     expect(h.levels(Date.parse('2026-12-22T01:00:00Z'), fine)).toEqual([]);
     // No trains at 08:00 on segment 1.
     table.tph.monThu[1 * 24 + 4] = 0;
     expect(h.levels(T, fine).map(([s]) => s)).toEqual([0, 2, 3]);
+  });
+
+  it('counts from the first timetabled train, not from the night before', () => {
+    const h = new GapHeat(net, hw());
+    warm(h, Date.parse('2026-12-21T00:20:00Z')); // Sunday's service, to 00:30
+    // 05:03: three minutes after Monday's first train.
+    expect(h.levels(Date.parse('2026-12-21T05:03:00Z'), fine)).toEqual([]);
+    expect(h.levels(Date.parse('2026-12-21T05:08:00Z'), fine).map(([, l]) => l)).toEqual([
+      2, 2, 2, 2,
+    ]);
+  });
+});
+
+describe('GapHeat segment guard', () => {
+  const net = loadNetwork(
+    makeNetwork([{ id: 'l', patterns: [{ stops: ['A', 'B', 'C'] }, { stops: ['C', 'B', 'A'] }] }]),
+  );
+  const segs = net.segments.length;
+  const hw = (): Headways => {
+    const tph = new Uint8Array(segs * 24).fill(30);
+    const first = new Float64Array(segs).fill(300);
+    const last = new Float64Array(segs).fill(1470);
+    return {
+      tph: { monThu: tph, fri: tph, sat: tph, sun: tph },
+      first: { monThu: first, fri: first, sat: first, sun: first },
+      last: { monThu: last, fri: last, sat: last, sun: last },
+    };
+  };
+  const start = Date.parse('2026-12-21T06:00:00Z');
+  const fine = () => ({ fresh: true, trains: 5 });
+  const arrive = (seg: number, at: number) => ({ train: 1, line: 0, station: 0, seg, at });
+
+  /** Merges every minute from 06:00 for `minutes`; `seen(seg, t)` says whether a train completes it then. */
+  function run(minutes: number, seen: (seg: number, t: number) => boolean): GapHeat {
+    const h = new GapHeat(net, hw());
+    h.answered(0, start);
+    for (let k = 0; k <= minutes; k++) {
+      const t = start + k * MIN;
+      const done = [0, 1, 2, 3].filter((s) => k % 2 === 0 && seen(s, t));
+      if (done.length > 0) h.arrived(done.map((s) => arrive(s, t)));
+      h.levels(t, fine);
+    }
+    return h;
+  }
+
+  it('keeps a segment the feed never shows calm all day', () => {
+    // Segment 0 is never seen (a train leaving a terminus), the rest every 2 min.
+    const h = run(120, (s) => s !== 0);
+    expect(h.blind()).toEqual([0]);
+    expect(h.observed(1)).toBe(true);
+    expect(h.levels(start + 130 * MIN, fine).map(([s]) => s)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps a real gap on a well-seen segment glowing', () => {
+    // All seen for two hours, then segment 3 stops at 08:00: still glowing at 09:30.
+    const stop = start + 120 * MIN;
+    const h = run(120 + 90, (s, t) => s !== 3 || t <= stop);
+    expect(h.blind()).toEqual([]);
+    expect(h.levels(start + 211 * MIN, fine)).toEqual([[3, 3]]);
+  });
+
+  it('fades a segment out once it has gone unseen long enough', () => {
+    // Two hours seen, then nothing: below 40 % about 1¾ hours later (2¾ after a full day).
+    const stop = start + 120 * MIN;
+    const h = run(120 + 120, (s, t) => s !== 3 || t <= stop);
+    expect(h.blind()).toEqual([3]);
+    expect(h.levels(start + 241 * MIN, fine)).toEqual([]);
   });
 });
 
@@ -189,12 +280,14 @@ describe('GapHeat line calibration', () => {
   it('is never stricter than the timetable', () => {
     const h = history(2);
     expect(h.coverage(0, T)).toBeGreaterThan(1.5);
-    const plain = new GapHeat(net, hw());
-    plain.answered(0, T - 60 * MIN);
-    // As in the history: segments 2 and 3 at T, 0 and 1 half a minute before.
-    for (const s of [2, 3]) plain.arrived([arrive(s, T)]);
-    for (const s of [0, 1]) plain.arrived([arrive(s, T - 30_000)]);
-    expect(h.levels(T + 7 * MIN, fine)).toEqual(plain.levels(T + 7 * MIN, fine));
+    // Last arrivals: segments 2 and 3 at T, 0 and 1 half a minute before. At
+    // T + 7 min, gaps of 7 and 7½ min on the timetable's 2 min: level 2 each.
+    expect(h.levels(T + 7 * MIN, fine)).toEqual([
+      [0, 2],
+      [1, 2],
+      [2, 2],
+      [3, 2],
+    ]);
   });
 
   it('shows no heat on a line where too little of the plan is seen', () => {

@@ -1146,9 +1146,11 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       (Barbican's sheet lists the Elizabeth line), drawn as a dashed link. Any
       dot opens its own complex's sheet: the complex's name and every line at
       its stops; the board is asked for by the primary's id and covers all the
-      stops (`trains[].stop` names each train's stop); two of a line's
-      platforms with one name at different stops add the stop's name. Busyness
-      is the first stop with a value. Destinations read by complex name.
+      stops, a line's trains grouped by platform name across them (the feed
+      lists Liverpool Street's Elizabeth line platforms A and B under two of
+      its stops). Busyness is the first stop with a value. Destinations read by
+      complex name, and a train ending at the open station reads "Terminates
+      here".
     - **Data**: the DO's board for the station, asked for on the live socket
       (`{"type":"station","id"}`, §4.1), or with `GET /station/:naptan` when
       the socket is down or has not answered in 5 s. On the socket an open
@@ -1158,10 +1160,10 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       keeps each line's latest normalised predictions (replaced at each answer,
       kept through a failure; ≈ 10 k objects in all), so the board is a filter
       over the complex's stops and lines: `{ id, now, live, trains: [{ line,
-stop, platform, dest, eta, at }], busy }`, `id` the primary's, `eta` and
+platform, dest, eta, at }], busy }`, `id` the primary's, `eta` and
       `at` (the data's receive time) in epoch ms, sorted by `eta`, one entry
       per train (its soonest, matched by vehicle id; DLR trains carry none), at
-      most 4 per line, stop and platform, nothing
+      most 4 per line and platform, nothing
       more than 30 s past. A line whose predictions are over 3 min old (six
       failed windows) is left out. `live: false` when no line has recent
       predictions (push mode, just started, or failing). No upstream call, so

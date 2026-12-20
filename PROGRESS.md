@@ -155,7 +155,11 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         more than one stop), one label on the stop with the most lines, the stops joined by a
         soft link; Barbican and Moorgate also hold the Elizabeth line stop their platforms
         reach (dashed link). Any dot opens its complex's sheet: every line, one board from the
-        DO over all its stops (SPEC §11).
+        DO over all its stops (SPEC §11), a line's trains grouped by platform name across the
+        stops (the feed lists Liverpool Street's Elizabeth line A and B under two of them);
+        trains ending there read "Terminates here". Seen on `cf-poll`: the Elizabeth line track
+        spikes up to the Liverpool Street Elizabeth line stop's dot (its geometry passes
+        through the stop point, about 130 m off the line); a geometry fix for later.
   - [ ] Next in Phase 4: overlays B5, B1, B3 (needs NR lift credentials for its NR half; B4
         needs Darwin); B2's halo layer on the map (snapshot `busy`); heat's EWMA of observed
         gaps (Phase 2b). Opening a station from the keyboard (map features take no focus yet).

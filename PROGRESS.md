@@ -60,8 +60,14 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         sockets; the web app draws deck.gl dots that glide, never go backwards and fade in and
         out. Verified end to end locally against live TfL (hello 484 trains, delta 294).
         Previews deployed: Worker `phase-2` and Pages branch `phase-2`. Left for later in
-        Phase 2: engine rows in the log (`tt`), tram timetable dots (Q6), DO CPU from the
-        dashboard metrics once real traffic exists.
+        Phase 2: engine rows in the log (`tt`), DO CPU from the dashboard metrics once real
+        traffic exists.
+  - [x] Trams from the timetable (Q6, SPEC §5.6), 2026-12-20: the live feed still had no tram
+        predictions (Sunday 09:32). `fetch:tram` + `build:tram` → `trams.v1.json` (15 routes,
+        677 weekday departures, 14 KB; trams passing Church Street dropped as duplicates);
+        `scheduledTrams()` in the engine; the client places them every 10 s, dimmer, in a
+        store of their own. 25 trams at 08:00 on a weekday, 17 on a Sunday at 10:00.
+        Screenshot checked on `cf-poll.hum-673.pages.dev` (Croydon).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
   - Checkpoint: preview URL.
 - [ ] **Phase 2b – Replay and first algorithms** (needs ≈ 3 normal days of logs; RESEARCH.md):
@@ -129,7 +135,7 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
    OptiPlex (README steps) if not yet running.
 2. Phase 2 checkpoint: Daniel sets `INGEST_TOKEN` on the `phase-2` Worker Preview (and in
    `services/ingest/.env` with `INGEST_URL`), then the Pages preview shows live trains
-   (deploy skill, "Worker secrets"). Then tram timetable dots and engine rows in the log.
+   (deploy skill, "Worker secrets"). Then engine rows in the log (trams are done).
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
 3. Phase 7 checkpoint: Daniel reads docs/MODELS.md (§6 review log, §7 supported vs
@@ -302,6 +308,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   reset): retrying it unchanged would fail until the platform dropped the alarm, ending the loop.
 - 2026-12-20 Updating a Preview did not restart its busy DO (old code kept running): recreate
   the Preview (delete + create) to roll out a change.
+- 2026-12-20 **Trams are placed in the browser** from a build-time timetable, not by the DO: no
+  server CPU or requests, and they show whatever the live feed does. Holiday timetables are not
+  in the API, so only Christmas Day (no service) is special-cased.
 - 2026-12-20 **A line heavier than the ceiling runs in parts** over consecutive alarms (fetch,
   parse, normalise | trips | update), split by its estimate, not by the adaptive budget (that
   would split every line after each boot): one line alone took 11–21 ms; in parts p99 is 7 ms.

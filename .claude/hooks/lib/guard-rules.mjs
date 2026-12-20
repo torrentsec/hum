@@ -1,7 +1,8 @@
 // Pure rules for the PreToolUse(Bash) guard (.claude/hooks/guard-bash.mjs).
-// Blocks commands that could leak secrets, deploy to production, rewrite or
-// bypass remote history, or add AI attribution. Best effort: the Read/Edit deny
-// rules in .claude/settings.json and .gitignore are the other two layers.
+// Blocks commands that could leak secrets, deploy anything but this app (and
+// production only through its pinned commands), rewrite or bypass remote history,
+// or add AI attribution. Best effort: the Read/Edit deny rules in
+// .claude/settings.json and .gitignore are the other two layers.
 // Tested by tools/test/guard-bash.test.ts.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 
@@ -127,8 +128,9 @@ function checkWrangler(command) {
     }
     const [a, b] = pos;
     const dry = flags.includes('--dry-run');
-    if (a === 'deploy' && !dry)
-      return 'deploys to production (only `wrangler deploy --dry-run` is allowed)';
+    if (a === 'deploy' && !dry) {
+      return `deploys a Worker directly (production goes through \`${PINNED.live}\` only)`;
+    }
     if ((a === 'versions' || a === 'triggers') && b === 'deploy') return 'promotes to production';
     if (a === 'rollback') return 'changes production';
     if (a === 'delete') return 'deletes a deployed Worker';
@@ -137,12 +139,84 @@ function checkWrangler(command) {
       return 'writes a Worker secret (Daniel sets secrets, not Claude)';
     }
     if (a === 'pages' && b === 'deploy') {
-      const bi = tokens.findIndex((t) => t === '--branch' || t.startsWith('--branch='));
-      const branch =
-        bi < 0 ? '' : tokens[bi]?.includes('=') ? tokens[bi]?.split('=')[1] : tokens[bi + 1];
-      if (!branch || /^(?:main|production)$/.test(branch)) {
-        return 'deploys Pages to production (pass --branch <preview-branch>)';
+      const project = flagValue(tokens, '--project-name');
+      if (project !== CF_APP.pages) {
+        return `deploys a Pages project other than \`${CF_APP.pages}\` (this app only)`;
       }
+      if (!flagValue(tokens, '--branch')) {
+        return 'deploys Pages without --branch (main is production; name it)';
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {string[]} tokens
+ * @param {string} flag
+ * @returns {string | undefined}
+ */
+function flagValue(tokens, flag) {
+  const i = tokens.findIndex((t) => t === flag || t.startsWith(`${flag}=`));
+  if (i < 0) return undefined;
+  const t = tokens[i] ?? '';
+  return (t.includes('=') ? t.slice(t.indexOf('=') + 1) : tokens[i + 1])?.replace(
+    /^['"]|['"]$/g,
+    '',
+  );
+}
+
+// Production deploys (Daniel, 2026-12-20): this app only, through these exact commands.
+const CF_APP = { pages: 'hum', worker: 'hum-live' };
+const PINNED = {
+  live: 'pnpm --filter @hum/live deploy:prod',
+  web: 'pnpm --filter @hum/web publish:prod',
+};
+
+/**
+ * A `deploy:prod` or `publish:prod` script runs only in its pinned form: no
+ * extra arguments (which pnpm would pass on to wrangler, e.g. `--name`).
+ * @param {string} command
+ * @returns {string | null}
+ */
+function checkPinnedDeploy(command) {
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    if (!/\b(?:pnpm|npm|yarn|bun)\b.*\b(?:deploy|publish):prod\b/.test(segment)) continue;
+    // Drop leading VAR=x assignments and trailing output redirects (`> log 2>&1`).
+    const bare = segment
+      .trim()
+      .replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*/, '')
+      .replace(/(?:\s+(?:[12]?>>?\s*[\w./-]+|2>&1))+$/, '');
+    if (bare !== PINNED.live && bare !== PINNED.web) {
+      return `runs a production deploy in a form other than \`${PINNED.live}\` or \`${PINNED.web}\``;
+    }
+  }
+  return null;
+}
+
+/**
+ * Writes to the Cloudflare API (curl and the like) may touch this app only:
+ * deployments of Pages project `hum`; nothing of any other Pages project or
+ * Worker; no secrets, project settings or domains (Daniel's).
+ * @param {string} command
+ * @returns {string | null}
+ */
+function checkCloudflareApi(command) {
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    if (!/api\.cloudflare\.com/.test(segment)) continue;
+    const write =
+      /\s(?:-X|--request)\s*['"]?(?!GET\b)[A-Z]+/.test(segment) ||
+      /\s(?:-d|-F|-T|--data[\w-]*|--form[\w-]*|--json|--upload-file)(?=[\s=]|$)/.test(segment);
+    if (!write) continue;
+    if (/\/secrets?\b/.test(segment)) return 'writes a secret (Daniel sets secrets)';
+    for (const m of segment.matchAll(/\/pages\/projects\/([^/\s'"?]+)([^\s'"?]*)/g)) {
+      if (m[1] !== CF_APP.pages) return `changes a Pages project other than \`${CF_APP.pages}\``;
+      if (!(m[2] ?? '').startsWith('/deployments')) {
+        return 'changes the Pages project settings or domains (Daniel decides those)';
+      }
+    }
+    for (const m of segment.matchAll(/\/workers\/(?:scripts|services)\/([^/\s'"?]+)/g)) {
+      if (m[1] !== CF_APP.worker) return `changes a Worker other than \`${CF_APP.worker}\``;
     }
   }
   return null;
@@ -201,7 +275,12 @@ export function checkCommand(command) {
       if (re.test(command)) return reason;
     }
   }
-  const other = checkWrangler(command) ?? checkGitPush(command) ?? checkMessageFiles(command);
+  const other =
+    checkWrangler(command) ??
+    checkPinnedDeploy(command) ??
+    checkCloudflareApi(command) ??
+    checkGitPush(command) ??
+    checkMessageFiles(command);
   if (other) return other;
   if (touchesSecretFile(command) && !EXISTENCE_ONLY.test(command)) {
     return 'touches a secret file or a dotfile glob (.dev.vars*, .env*, *secret*, keys)';

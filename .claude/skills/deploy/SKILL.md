@@ -1,13 +1,31 @@
 ---
 name: deploy
-description: Preview deploy steps for Hum on Cloudflare (Worker Previews for workers/live, plus the web app), and which steps need Daniel. Use at the Phase 2+ checkpoints when asked for a preview URL, or when touching wrangler config.
+description: Preview and production deploy steps for Hum on Cloudflare (Worker hum-live and Pages project hum only), and which steps need Daniel. Use when asked for a preview URL, to publish, or when touching wrangler config.
 ---
 
-# Deploying Hum previews
+# Deploying Hum (previews and production)
 
-Claude deploys **previews only**. Production (`wrangler deploy` without
-`--dry-run`, `wrangler versions deploy`, Pages to `main`) is Daniel's: the
-guard hook and settings deny list block it.
+Since 2026-12-20 (Daniel) Claude may deploy **this app** to production: the
+Worker `hum-live` and the Pages project `hum`, through the two pinned commands
+below and nothing else. Every other Cloudflare app on the account (the wedding
+site, layered, queuetips, veylo, flight-delay-explainer, the `hum` Hello World
+Worker) is off limits. The guard hook enforces it: raw `wrangler deploy`,
+`versions deploy`, `rollback`, `delete`, secret writes, pinned commands with
+extra arguments, and API writes to any other project or Worker are blocked.
+
+## Production
+
+1. Work committed, `pnpm check` green, and a preview looked at for anything a
+   visitor would notice.
+2. Relay: `CLOUDFLARE_API_TOKEN=proxy-injected pnpm --filter @hum/live deploy:prod`
+   (on Daniel's machine without the variable). Then `curl <url>/health`.
+   Deploy the Worker **before** the web app whenever the wire format changes.
+3. Website: `pnpm --filter @hum/web publish:prod` runs `tools/publish-web.mjs main`.
+   It refuses a dirty tree, builds with `VITE_LIVE_URL` pointing at the
+   production `hum-live`, and publishes to `https://hum-673.pages.dev`.
+4. Undo: redeploy the previous commit with the same two commands.
+   `wrangler rollback` stays Daniel's.
+5. Note the commit SHA and the time in PROGRESS.md.
 
 ## What needs Daniel (ask once, then note it in PROGRESS.md)
 
@@ -17,7 +35,7 @@ guard hook and settings deny list block it.
 | Wrangler login on his machine    | Daniel: `npx wrangler login`                                                                                                                             |
 | Secrets for a Preview            | Daniel: `npx wrangler preview base-config secret put INGEST_TOKEN` (all new Previews) or `npx wrangler preview secret put INGEST_TOKEN --name <preview>` |
 | Production secrets               | Daniel: `npx wrangler secret put INGEST_TOKEN` (the Worker calls no upstream API, so it holds no TfL or NR key)                                          |
-| Production deploy, custom domain | Daniel                                                                                                                                                   |
+| Custom domain, rollback          | Daniel                                                                                                                                                   |
 | Local secrets for `wrangler dev` | Daniel copies `workers/live/.dev.vars.example` to `.dev.vars` and fills it in                                                                            |
 
 Never ask Daniel to paste a secret into chat.
@@ -45,14 +63,15 @@ Workers with Durable Objects. Use **Worker Previews** (Wrangler ≥ 4.135):
 
 On **Cloudflare Pages**, project `hum` (`hum-673.pages.dev`; SPEC §15 C2,
 changed 2026-12-19 at Daniel's request). The production branch is `main`:
-deploying `--branch main` is a production deploy, which is Daniel's.
+`--branch main` is a production deploy (see Production above).
 
-1. Build against the matching Worker Preview:
-   `VITE_LIVE_URL=https://<phase-n>-hum-live.<subdomain>.workers.dev pnpm --filter @hum/web build`.
-2. From Daniel's machine: run from outside `workers/live` (Wrangler otherwise
+1. Preview from anywhere: `node tools/publish-web.mjs <phase-n>` builds against
+   `https://<phase-n>-hum-live.<subdomain>.workers.dev` (it looks the subdomain
+   up) and publishes to `https://<phase-n>.hum-673.pages.dev`.
+2. Or from Daniel's machine, which avoids the Worker-request cost below: build
+   with `VITE_LIVE_URL` set, then from outside `workers/live` (Wrangler otherwise
    picks up that Worker's config):
    `wrangler pages deploy apps/web/dist --project-name hum --branch <phase-n>`.
-   The preview is at `https://<phase-n>.hum-673.pages.dev`.
 3. The Worker's `previews.vars.ORIGINS` already allows `https://*.hum-673.pages.dev`.
 
 ⚠️ Wrangler ≥ 4.17x hands `pages project create` to Workers; the `hum` project
@@ -95,12 +114,17 @@ Daniel to run the preview command locally: give him the exact command.
 
 Since Phase 2.3 the Worker has no assets, so `wrangler preview` works from a
 cloud session as it is. Pages has the same upload-JWT problem
-(`/pages/assets/check-missing` → `8000013`, even with zero assets). Stopgap used
-for `phase-2`: a preview-only `_worker.js` that embeds `apps/web/dist` as
-strings (scratch script; 0.7 MB gz), sent straight to
+(`/pages/assets/check-missing` → `8000013`, even with zero assets). Workaround,
+now `tools/publish-web.mjs`: one `_worker.js` that embeds `apps/web/dist` as
+strings (≈ 0.7 MB gz), sent straight to
 `POST /accounts/:id/pages/projects/hum/deployments` as multipart
-(`manifest={}`, `branch=<phase-n>`, `_worker.js` file). Every page request then
-runs the Worker (it counts against the free 100k/day), so previews only.
+(`manifest={}`, `branch`, commit hash, `_worker.js` file). Every page request
+then runs a Worker and counts against the account's free 100k requests a day,
+shared with Daniel's other Workers (≈ 7 per first visit, fewer on return
+visits thanks to the immutable cache headers). Past the limit, Workers on the
+account fail until 00:00 UTC. Proper fix, one dashboard step for Daniel:
+connect the repo with Cloudflare's Git integration so Cloudflare builds and
+serves the static files itself (free and unmetered).
 
 The preview hosts (`<name>-hum-live.<subdomain>.workers.dev`, `<name>.hum-673.pages.dev`) need adding to
 the environment's allowed hosts before a smoke test from the session. The repo
@@ -108,4 +132,5 @@ is public: keep the account id and workers.dev subdomain out of committed files.
 
 ## Report back
 
-Send Daniel: the preview URL, the commit SHA, what to look at, and known issues.
+Send Daniel: the URL, the commit SHA, what to look at, and known issues, in
+plain words (he is not technical).

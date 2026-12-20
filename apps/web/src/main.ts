@@ -31,6 +31,7 @@ const INNER: Bounds = [
 const ATTRIBUTION = [
   'Powered by TfL Open Data',
   '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+  'Contains public sector information licensed under the Open Government Licence v3.0.',
   'Hum is an independent project, not affiliated with or endorsed by any transport operator.',
 ];
 

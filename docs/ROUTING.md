@@ -349,7 +349,7 @@ Scan Algorithm (RESEARCH §R):
 - **Ship rule:** reliability claims ship only if every bucket with ≥ 200 samples
   is within **± 5 points**. Otherwise the % stays hidden and the label is off.
 
-## 5. Phases (each behind a flag, preview first; Daniel deploys)
+## 5. Phases (each behind a flag, preview first, then production via the pinned deploy commands)
 
 | Sub-phase           | Scope                                                                                                                                                                                                                                      | Effort (eng. days) | Gate / data needs                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------------------- |

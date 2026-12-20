@@ -52,7 +52,9 @@ flowchart LR
 - **Gap heat** compares the time since the last train on each stretch with the
   published timetable's trains per hour, scaled by how much of each line's plan
   was actually seen in the last hour, so a line running a reduced service, or
-  only partly visible in the data, does not glow from end to end (SPEC §5.8).
+  only partly visible in the data, does not glow from end to end. Stretches the
+  live data never shows (trains just leaving some end stations are listed only
+  a stop or two later) stay dark rather than glowing all day (SPEC §5.8).
 - The **web app** (`apps/web`) draws the map with MapLibre and the trains with
   deck.gl, and keeps itself up to date over one WebSocket. Browsers never call
   the transport APIs: the upstream load does not grow with the audience.

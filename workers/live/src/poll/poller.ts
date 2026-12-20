@@ -96,6 +96,10 @@ interface WindowStats {
   lines: number;
   predictions: number;
   failedLines: string[];
+  /** Why slices failed, e.g. `{ "HTTP 429": 3, "TimeoutError": 1 }`. */
+  errors: Record<string, number>;
+  /** Slowest TfL response this window (ms). */
+  slowestMs: number;
 }
 
 export interface PollHealth {
@@ -136,6 +140,8 @@ const emptyStats = (window: number): WindowStats => ({
   lines: 0,
   predictions: 0,
   failedLines: [],
+  errors: {},
+  slowestMs: 0,
 });
 
 export class Poller {
@@ -213,7 +219,7 @@ export class Poller {
     const next = plan.steps[0];
     if (!next || next.at > now + EARLY_MS) return null;
     if (next.kind === 'slice') {
-      await this.slice(next.lines, fetch, plan.window);
+      await this.slice(next.lines, fetch, plan.window, now);
       plan.steps.shift();
       return null;
     }
@@ -305,13 +311,21 @@ export class Poller {
     return LINE_US + rows * (COST_US[this.net.lines[line]?.mode ?? ''] ?? 6);
   }
 
-  private async slice(lines: readonly number[], fetch: FetchLines, window: number): Promise<void> {
+  private async slice(
+    lines: readonly number[],
+    fetch: FetchLines,
+    window: number,
+    now: number,
+  ): Promise<void> {
     const ids = lines.map((l) => this.net.lines[l]?.id ?? '');
     const scope = new Set(lines);
     const f = await fetch(ids);
     this.stats.slices++;
     this.stats.lines += lines.length;
+    this.stats.slowestMs = Math.max(this.stats.slowestMs, f.receivedAt - now);
     if (!f.ok || !Array.isArray(f.body)) {
+      const why = f.error ?? `HTTP ${String(f.status)}`;
+      this.stats.errors[why] = (this.stats.errors[why] ?? 0) + 1;
       // Their trains go stale and age out as when a mode fails (§4.2); no backoff.
       const r = this.tracker.update([], f.receivedAt, scope);
       this.gone.push(...r.gone);

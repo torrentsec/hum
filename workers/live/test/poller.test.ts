@@ -46,13 +46,14 @@ function tfl(log: string[][], fail: ReadonlySet<string> = new Set()) {
     const frames = ticks[k] ?? [];
     const f = frames[0];
     const skew = f ? Date.parse(f.receivedAt) - Date.parse(f.date) : 0;
+    const ok = !ids.some((id) => fail.has(id));
     const out: Fetched = {
-      ok: !ids.some((id) => fail.has(id)),
-      status: 200,
-      receivedAt: now,
+      ok,
+      status: ok ? 200 : 429,
+      receivedAt: now + 120,
       date: now - skew,
-      body: frames.flatMap((fr) => fr.data.filter((p) => ids.includes(p.lineId))),
-      error: null,
+      body: ok ? frames.flatMap((fr) => fr.data.filter((p) => ids.includes(p.lineId))) : null,
+      error: ok ? null : 'HTTP 429',
     };
     return Promise.resolve(out);
   };
@@ -160,6 +161,9 @@ describe('poller', () => {
     const { merged } = await run(p, t, first.end, 3);
     // A failed request fails every line of its slice.
     expect(merged.every((m) => m.health.window?.failedLines.includes('dlr'))).toBe(true);
+    // The status says why, and how slow TfL was.
+    expect(merged[0]?.health.window?.errors).toEqual({ 'HTTP 429': 1 });
+    expect(merged[0]?.health.window?.slowestMs).toBe(120);
     // Gone after 3 polls without a listing, except trains held at a terminus (up to 20 min).
     const left = (JSON.parse(merged[2]?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter(
       (x) => x[1] === dlr,

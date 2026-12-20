@@ -4,6 +4,7 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './app.css';
+import type { TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
 // MapLibre looks for its worker next to its own module, which bundling moves:
@@ -14,6 +15,7 @@ import { startLive } from './live/live-layer.ts';
 import { addNetworkLayers, setHeat, setHiddenLines, showHeat } from './map-layers.ts';
 import { baseStyle } from './style.ts';
 import { lightDismiss, polyfill, startHeatToggle, startLineFilter } from './ui/controls.ts';
+import { startStationSheet } from './ui/station.ts';
 
 type Bounds = [[number, number], [number, number]];
 
@@ -108,13 +110,19 @@ function start(): void {
         startHeatToggle((on) => {
           showHeat(map, on);
         });
+        const base = liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin);
+        let trams: TramTimetable | null = null;
+        startStationSheet(map, net, { base, trams: () => trams });
         startLive(map, net, {
-          base: liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin),
+          base,
           status: showStatus,
           tramsUrl: `${import.meta.env.BASE_URL}geo/trams.v1.json`,
           shown,
           onHeat: (heat) => {
             setHeat(map, net, heat);
+          },
+          onTrams: (tt) => {
+            trams = tt;
           },
         });
       })

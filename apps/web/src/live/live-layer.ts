@@ -4,6 +4,7 @@
 
 import { ScatterplotLayer } from '@deck.gl/layers';
 import { MapboxOverlay } from '@deck.gl/mapbox';
+import type { TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { glowColour } from '../lines.ts';
@@ -36,6 +37,8 @@ export interface LiveOptions {
   shown?: Uint8Array;
   /** Long gaps changed (SPEC §5.8): each message's whole list, or none while the feed is paused. */
   onHeat?: (heat: Heat) => void;
+  /** The tram timetable, once loaded: the station sheet lists scheduled trams from it (§11). */
+  onTrams?: (tt: TramTimetable) => void;
 }
 
 export interface Paint {
@@ -144,6 +147,7 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     fetchTrams(options.tramsUrl, net)
       .then((tt) => {
         if (!tt || life.stopped) return;
+        options.onTrams?.(tt);
         placeTrams(trams, tt, Date.now());
         tramTimer = setInterval(() => {
           placeTrams(trams, tt, Date.now());

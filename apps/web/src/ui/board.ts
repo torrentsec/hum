@@ -1,0 +1,123 @@
+// The station sheet's content (docs/SPEC.md §11): the live board from
+// `GET /station/:naptan`, and scheduled trams from the timetable, grouped per
+// line and platform for display. Pure: times are passed in.
+
+import type { TramCall } from '@hum/engine';
+import type { NetworkFile } from '@hum/geo';
+
+export interface BoardTrain {
+  line: string;
+  platform: string | null;
+  dest: string | null;
+  eta: number;
+  at: number;
+}
+
+export interface Board {
+  id: string;
+  now: number;
+  live: boolean;
+  trains: BoardTrain[];
+}
+
+export interface BoardRow {
+  dest: string;
+  /** "due", or whole minutes: "4 min". */
+  when: string;
+}
+
+export interface BoardGroup {
+  line: string;
+  name: string;
+  colour: string;
+  /** TfL's platform name, "Scheduled" for timetable trams, or "" when the feed gives none. */
+  heading: string;
+  scheduled: boolean;
+  rows: BoardRow[];
+}
+
+/** Rows shown per platform. */
+export const ROWS = 3;
+/** Rows shown for trams, both ways mixed (the timetable names no platform). */
+export const TRAM_ROWS = 4;
+/** Shown when the feed names a destination the network doesn't know. */
+export const UNKNOWN_DEST = 'Check front of train';
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isStrOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
+
+/** A `/station` response, checked; null if it is not one. */
+export function readBoard(body: unknown): Board | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const b = body as Record<string, unknown>;
+  if (typeof b['id'] !== 'string' || !isNum(b['now']) || typeof b['live'] !== 'boolean') {
+    return null;
+  }
+  if (!Array.isArray(b['trains'])) return null;
+  const trains: BoardTrain[] = [];
+  for (const t of b['trains'] as unknown[]) {
+    if (typeof t !== 'object' || t === null) return null;
+    const r = t as Record<string, unknown>;
+    const { line, platform, dest, eta, at } = r;
+    if (typeof line !== 'string' || !isStrOrNull(platform) || !isStrOrNull(dest)) return null;
+    if (!isNum(eta) || !isNum(at)) return null;
+    trains.push({ line, platform, dest, eta, at });
+  }
+  return { id: b['id'], now: b['now'], live: b['live'], trains };
+}
+
+/** "due" under a minute (or a little late), else whole minutes. */
+export function whenText(ms: number): string {
+  return ms < 60_000 ? 'due' : `${String(Math.floor(ms / 60_000))} min`;
+}
+
+/**
+ * Groups for a station: its lines in the network's order; per line, live
+ * platforms by their soonest train, or the timetable's trams. `now` is on the
+ * server's clock for the live board (the client's plus the measured offset).
+ */
+export function boardGroups(
+  net: NetworkFile,
+  station: number,
+  board: Board | null,
+  trams: readonly TramCall[] | null,
+  now: number,
+): BoardGroup[] {
+  const st = net.stations[station];
+  if (!st) return [];
+  const out: BoardGroup[] = [];
+  for (const li of [...st.lines].sort((a, b) => a - b)) {
+    const line = net.lines[li];
+    if (!line) continue;
+    const base = { line: line.id, name: line.name, colour: line.colour };
+    if (line.id === 'tram') {
+      if (!trams || trams.length === 0) continue;
+      const rows = trams.slice(0, TRAM_ROWS).map((c) => ({
+        dest: net.stations[c.dest]?.name ?? UNKNOWN_DEST,
+        when: whenText(c.at - now),
+      }));
+      out.push({ ...base, heading: 'Scheduled', scheduled: true, rows });
+      continue;
+    }
+    const byPlatform = new Map<string, BoardRow[]>();
+    for (const t of board?.trains ?? []) {
+      if (t.line !== line.id) continue;
+      const key = t.platform ?? '';
+      const rows = byPlatform.get(key) ?? [];
+      if (rows.length < ROWS)
+        rows.push({ dest: t.dest ?? UNKNOWN_DEST, when: whenText(t.eta - now) });
+      byPlatform.set(key, rows);
+    }
+    // The board is sorted by time, so platforms come in order of their soonest train.
+    for (const [heading, rows] of byPlatform) {
+      out.push({ ...base, heading, scheduled: false, rows });
+    }
+  }
+  return out;
+}
+
+/** The oldest data time among the board's trains, or null. */
+export function asOf(board: Board | null): number | null {
+  if (!board || board.trains.length === 0) return null;
+  return Math.min(...board.trains.map((t) => t.at));
+}

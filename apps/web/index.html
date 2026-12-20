@@ -41,6 +41,16 @@
       <div id="lines-list"></div>
     </dialog>
 
+    <dialog id="station" class="panel" aria-labelledby="station-title">
+      <div class="panel-head">
+        <h2 id="station-title"></h2>
+        <button type="button" id="station-close">Close</button>
+      </div>
+      <ul id="station-lines" class="station-lines" aria-label="Lines"></ul>
+      <div id="station-board"></div>
+      <p id="station-note" class="note"></p>
+    </dialog>
+
     <dialog id="about" class="panel" closedby="any" aria-labelledby="about-title">
       <div class="panel-head">
         <h1 id="about-title">About Hum</h1>
@@ -67,6 +77,10 @@
         warm: amber, then orange, then red as the wait grows. This covers the tube and the DLR,
         whose timetables are published; stretches the live data does not show stay dark. You can
         turn it off under Lines.
+      </p>
+      <p>
+        Zoom in and tap a station for its next trains, from the same live predictions; trams there
+        are listed from the timetable.
       </p>
       <p>
         Hum is an independent project, not affiliated with or endorsed by any transport operator.

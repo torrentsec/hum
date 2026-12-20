@@ -362,13 +362,13 @@ we call. The API sits behind a cache (`via: varnish`, `x-cache`,
 
 **Quotas for one poll loop** (free plan, §10):
 
-| Limit                         | Use                                                                                                       |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                          |
-| DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, ≤ 25 at a peak: ≤ 72k/day, less at night |
-| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                               |
-| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36; crowding fills to ≤ 48 (§13.2)               |
-| TfL                           | ≤ 40 line calls a minute + retries, + ≈ 52 crowding calls (§13.2), constant whatever the audience (§2)    |
+| Limit                         | Use                                                                                                                                                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                                                                                                                                                  |
+| DO requests 100k/day          | slices + extra parts + merge per window: 21 on a Sunday morning, 25 on a Sunday afternoon, + ≈ 1.5 for crowding (§13.2): ≤ 80k/day at a peak all day, less at night; sockets' messages count 1/20 |
+| SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day                                                                                                                                       |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36; crowding fills to ≤ 48 (§13.2)                                                                                                       |
+| TfL                           | ≤ 40 line calls a minute + retries, + ≈ 52 crowding calls (§13.2), constant whatever the audience (§2)                                                                                            |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a
@@ -1130,6 +1130,25 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
     `trams.v1.json`, labelled "Scheduled" (§5.6), with no request. How busy the
     station is (B2, §13.2) shows under its lines. The open station is not in the
     share link.
+    - **Station complexes** (Daniel, 2026-12-20): the network lists a stop per
+      mode, so Liverpool Street is three dots (the Tube, the Elizabeth line's
+      platforms, the main line station). Stops that share TfL's hub id
+      (`parent`, from `StopPoint`) are one complex (`complexes()` in
+      `packages/engine/src/complexes.ts`, used by the web app and the DO): one
+      label, on its **primary** (the stop with the most lines, then a Tube stop,
+      then the first), named without what only tells the stops apart ("London
+      Liverpool Street" and "Paddington (H&C Line)" read "Liverpool Street",
+      "Paddington"); every dot stays on its lines, joined by a soft link (the
+      shortest tree over the hub's stops, from zoom 12). Two Elizabeth line
+      stations are long enough to **reach** a second one, so riders board there
+      too: Farringdon's platforms run to Barbican, Liverpool Street's to
+      Moorgate (`REACHES`). That stop also belongs to the station it reaches
+      (Barbican's sheet lists the Elizabeth line), drawn as a dashed link. Any
+      dot opens its own complex's sheet: the complex's name and every line at
+      its stops; the board is asked for by the primary's id and covers all the
+      stops (`trains[].stop` names each train's stop); two of a line's
+      platforms with one name at different stops add the stop's name. Busyness
+      is the first stop with a value. Destinations read by complex name.
     - **Data**: the DO's board for the station, asked for on the live socket
       (`{"type":"station","id"}`, §4.1), or with `GET /station/:naptan` when
       the socket is down or has not answered in 5 s. On the socket an open
@@ -1138,10 +1157,11 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
       100 k a day instead of 120. In poll mode (§4.4) the poller
       keeps each line's latest normalised predictions (replaced at each answer,
       kept through a failure; ≈ 10 k objects in all), so the board is a filter
-      over the station's lines: `{ id, now, live, trains: [{ line, platform,
-dest, eta, at }] }`, `eta` and `at` (the data's receive time) in epoch ms,
-      sorted by `eta`, one entry per train (its soonest, matched by vehicle
-      id; DLR trains carry none), at most 4 per line and platform, nothing
+      over the complex's stops and lines: `{ id, now, live, trains: [{ line,
+stop, platform, dest, eta, at }], busy }`, `id` the primary's, `eta` and
+      `at` (the data's receive time) in epoch ms, sorted by `eta`, one entry
+      per train (its soonest, matched by vehicle id; DLR trains carry none), at
+      most 4 per line, stop and platform, nothing
       more than 30 s past. A line whose predictions are over 3 min old (six
       failed windows) is left out. `live: false` when no line has recent
       predictions (push mode, just started, or failing). No upstream call, so

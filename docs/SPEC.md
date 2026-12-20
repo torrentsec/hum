@@ -705,6 +705,11 @@ the timetable prior alone; the learned EWMA waits for Phase 2b (it needs the
   red by level), following the line filter; a "Long gaps glow warm" checkbox in
   the Lines panel, on by default. About explains it: "the gap since the last
   train is well above what the timetable plans".
+  - As built: one feature per line and track geometry at the higher level of its
+    two directions (one glow drawn twice would look hotter); pairs that name no
+    segment or a level outside 1–3 are dropped. A paused or mismatched feed shows
+    no heat: an old gap is not news. The checkbox is a preference kept on the
+    device (`localStorage`), not part of a shared link.
 
 **NR delay.** Segment heat from the max `delaySec` of trains on or recently past the
 segment (10 min decay): level 1 at ≥ 3 min, 2 at ≥ 8 min, 3 at ≥ 15 min.

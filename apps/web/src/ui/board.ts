@@ -4,13 +4,15 @@
 // station complex: Liverpool Street's three stops on one sheet. Pure: times are
 // passed in.
 
-import { complexOf, type TramCall } from '@hum/engine';
+import { complexes, type TramCall } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 
 export interface BoardTrain {
   line: string;
   platform: string | null;
   dest: string | null;
+  /** It ends at this station. */
+  ends: boolean;
   eta: number;
   at: number;
 }
@@ -75,7 +77,7 @@ export function readBoard(body: unknown): Board | null {
     const { line, platform, dest, eta, at } = r;
     if (typeof line !== 'string' || !isStrOrNull(platform) || !isStrOrNull(dest)) return null;
     if (!isNum(eta) || !isNum(at)) return null;
-    trains.push({ line, platform, dest, eta, at });
+    trains.push({ line, platform, dest, ends: r['ends'] === true, eta, at });
   }
   return { id: b['id'], now: b['now'], live: b['live'], trains, busy: readBusy(b['busy']) };
 }
@@ -130,17 +132,20 @@ export function boardGroups(
   now: number,
 ): BoardGroup[] {
   const out: BoardGroup[] = [];
-  const here = complexOf(net.stations, members[0] ?? -1)?.name;
+  // The open complex, to tell trams that end here.
+  const cx = complexes(net.stations);
+  const own = cx.home[members[0] ?? -1] ?? -1;
   for (const li of linesAt(net, members)) {
     const line = net.lines[li];
     if (!line) continue;
     const base = { line: line.id, name: line.name, colour: line.colour };
     if (line.id === 'tram') {
       if (!trams || trams.length === 0) continue;
-      const rows = trams.slice(0, TRAM_ROWS).map((c) => ({
-        dest: net.stations[c.dest]?.name ?? UNKNOWN_DEST,
-        when: whenText(c.at - now),
-      }));
+      const rows = trams.slice(0, TRAM_ROWS).map((c) => {
+        const to = cx.home[c.dest] ?? -1;
+        const dest = to === own ? TERMINATES : (cx.list[to]?.name ?? UNKNOWN_DEST);
+        return { dest, when: whenText(c.at - now) };
+      });
       out.push({ ...base, heading: 'Scheduled', scheduled: true, rows });
       continue;
     }
@@ -151,7 +156,7 @@ export function boardGroups(
       if (t.line !== line.id) continue;
       const key = t.platform ?? '';
       const rows = byPlatform.get(key) ?? [];
-      const dest = t.dest === null ? UNKNOWN_DEST : t.dest === here ? TERMINATES : t.dest;
+      const dest = t.ends ? TERMINATES : (t.dest ?? UNKNOWN_DEST);
       if (rows.length < ROWS) rows.push({ dest, when: whenText(t.eta - now) });
       byPlatform.set(key, rows);
     }

@@ -33,6 +33,7 @@ const train = (line: string, platform: string | null, dest: string | null, mins:
   line,
   platform,
   dest,
+  ends: false,
   eta: NOW + mins * MIN,
   at: NOW - 15_000,
 });
@@ -92,13 +93,14 @@ describe('boardGroups', () => {
     const two: Board = {
       ...board,
       trains: [
-        train('victoria', 'Platform 1', 'North End', 1),
+        { ...train('victoria', 'Platform 1', 'North End', 1), ends: true },
         train('piccadilly', 'Platform 1', 'Middle', 2),
-        train('piccadilly', 'Platform 1', 'North End', 3),
+        { ...train('piccadilly', 'Platform 1', 'North End', 3), ends: true },
       ],
     };
-    // S1 (North End) on its own: trains to North End terminate there.
-    const groups = boardGroups(net, [1], two, null, NOW);
+    // A complex of S1 (North End, its primary) and S0: every line at either, and
+    // trains to North End terminate there.
+    const groups = boardGroups(net, [1, 0], two, null, NOW);
     expect(groups.map((g) => [g.line, g.heading, g.rows.map((r) => r.dest)])).toEqual([
       ['victoria', 'Platform 1', [TERMINATES]],
       ['piccadilly', 'Platform 1', ['Middle', TERMINATES]],
@@ -119,6 +121,8 @@ describe('boardGroups', () => {
       },
     ]);
     expect(boardGroups(net, [0], null, [], NOW)).toEqual([]);
+    // At North End itself, a tram to North End terminates there.
+    expect(boardGroups(net, [1], null, trams, NOW)[0]?.rows[0]?.dest).toBe(TERMINATES);
     expect(boardGroups(net, [9], board, null, NOW)).toEqual([]);
   });
 

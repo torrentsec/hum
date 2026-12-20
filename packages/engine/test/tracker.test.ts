@@ -153,6 +153,26 @@ describe('tracker', () => {
     expect(r.gone).toEqual([a.id]);
     expect(b.id).not.toBe(a.id);
     expect(b).toMatchObject({ seg: seg('l', 'E', 'D'), fraction: 0, eta: -1 });
+    // It got to E before it turned back: the arrival counts (gap heat, SPEC §5.8).
+    expect(r.arrivals.map((x) => [x.train, x.station, x.seg, (x.at - T0) / 1000])).toEqual([
+      [a.id, st(net, 'E'), seg('l', 'D', 'E'), 30],
+    ]);
+  });
+
+  it('records no arrival for a train flipped round between two stations it was not bound for', () => {
+    const tr = new Tracker(net);
+    only(
+      poll(tr, 0, [
+        pred(net, 'l', 'C', 60, { dest: 'E' }),
+        pred(net, 'l', 'D', 180, { dest: 'E' }),
+      ]),
+    );
+    const r = poll(tr, 30, [
+      pred(net, 'l', 'B', 60, { dest: 'A' }),
+      pred(net, 'l', 'A', 180, { dest: 'A' }),
+    ]);
+    expect(only(r).seg).toBe(seg('l', 'C', 'B'));
+    expect(r.arrivals).toEqual([]);
   });
 
   describe('at a terminus', () => {

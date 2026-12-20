@@ -17,6 +17,9 @@ pnpm --filter @hum/live deploy:prod   # production Worker hum-live (deploy skill
 pnpm --filter @hum/web publish:prod   # production web app on Pages project hum (deploy skill)
 ```
 
+Every merge to main deploys production by itself (`.github/workflows/deploy.yml`). Show Daniel
+changes on production (https://hum-673.pages.dev), not on preview links (Daniel, 2026-12-20).
+
 ## Layout
 
 ```

@@ -6,8 +6,7 @@ soft dot gliding along the real track, on one dark map.
 Hum is an independent project. It is not affiliated with or endorsed by any
 transport operator.
 
-- **Live app**: <https://hum-673.pages.dev> (trains appear there once polling is
-  switched on in production; until then they run on a test copy, see PROGRESS.md)
+- **Live app**: <https://hum-673.pages.dev>
 - **Where things stand**: [PROGRESS.md](PROGRESS.md) (current phase, next step, open
   questions)
 - **How it is designed**: [docs/SPEC.md](docs/SPEC.md)
@@ -145,17 +144,30 @@ pnpm --filter @hum/geo fetch:headways && pnpm --filter @hum/geo build:headways  
 
 ## Deploying
 
-Previews are made from a branch; production is the Worker `hum-live` and the Pages
-project `hum`, deployed only after `pnpm check`, from a committed tree:
+Production is the Worker `hum-live` and the Pages project `hum`. **Every merge to
+`main` deploys itself**: once CI passes, `.github/workflows/deploy.yml` runs the
+same two commands that can also be run by hand, after `pnpm check`, from a
+committed tree:
 
 ```sh
 pnpm --filter @hum/live deploy:prod
 pnpm --filter @hum/web publish:prod
 ```
 
-Secrets, custom domains and project settings are set by the owner in the
-Cloudflare dashboard or with Wrangler. See `.claude/skills/deploy/SKILL.md` for
-preview steps.
+The workflow needs one repository secret, `CLOUDFLARE_API_TOKEN`, set once by the
+owner:
+
+1. Cloudflare dashboard → My Profile → API Tokens → Create Token → Custom token.
+   Permissions: Account · Workers Scripts · Edit, and Account · Cloudflare Pages ·
+   Edit. Account resources: your account. Create it and copy it.
+2. GitHub → this repository → Settings → Secrets and variables → Actions → New
+   repository secret. Name `CLOUDFLARE_API_TOKEN`, value the token.
+
+Without it the workflow deploys nothing and says why. To deploy again without a
+merge: Actions → Deploy → Run workflow. Other secrets (`TFL_APP_KEY` on the
+Worker), custom domains and project settings are set by the owner in the
+Cloudflare dashboard. The Worker polls TfL itself in production, so Previews do
+not (one poll loop per account); see `.claude/skills/deploy/SKILL.md`.
 
 ## Data and credits
 

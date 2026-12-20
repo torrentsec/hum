@@ -10,7 +10,7 @@ first in every session: it has the current phase, next step and open questions.*
 pnpm install                          # Node >= 22.19, pnpm 10 (packageManager field)
 pnpm check                            # typecheck + lint + format:check + test (before every PR)
 pnpm typecheck | pnpm lint | pnpm test | pnpm format
-pnpm --filter @hum/<pkg> test         # pkgs: engine geo web live ingest
+pnpm --filter @hum/<pkg> test         # pkgs: engine geo web live ingest sim
 pnpm --filter @hum/live dev           # wrangler dev; needs workers/live/.dev.vars (Daniel creates it)
 pnpm --filter @hum/live deploy:dry    # bundle check, no deploy
 ```
@@ -21,6 +21,7 @@ pnpm --filter @hum/live deploy:dry    # bundle check, no deploy
 apps/web            Vite + MapLibre + deck.gl client
 workers/live        Worker + Durable Object "london": snapshot store, WS fan-out, /ingest, /crowding
 services/ingest     Node 22 Docker service on Daniel's home server: TfL poll, NR feeds, engines, log
+services/sim        Phase 7 simulator (synthetic London: obs/ + truth/), docs/MODELS.md §5
 packages/engine     pure position logic: no I/O, `now` passed in, test-first with recorded fixtures
 packages/geo        build-time scripts -> apps/web/public/geo/ (committed; never open raw output)
 tools/              tests for repo tooling (the Claude hooks)
@@ -58,7 +59,8 @@ tools/              tests for repo tooling (the Claude hooks)
 ## How to work
 
 - Plan before code on anything non-trivial; engine and DO design changes go in docs/SPEC.md first.
-- Data sources, overlays and history logging: SPEC §12–14; prediction algorithms: docs/RESEARCH.md.
+- Data sources, overlays and history logging: SPEC §12–14; prediction algorithms: docs/RESEARCH.md;
+  Phase 7 research models: docs/MODELS.md (build only on Daniel's go).
 - Never paste raw API JSON, lockfiles, generated GeoJSON or minified files into context. Use the
   `api-scout` agent, `jq`, `head -c`, `wc`.
 - Agents: `api-scout` (probe an endpoint), `test-runner` (noisy test runs), `reviewer` (phase diff

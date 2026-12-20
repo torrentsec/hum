@@ -28,6 +28,14 @@ export {
 } from './tracker.ts';
 export { parseLocation, type Location } from './location.ts';
 export {
+  GapHeat,
+  heatLevel,
+  loadHeadways,
+  serviceTime,
+  type Headways,
+  type LineState,
+} from './heat.ts';
+export {
   FLAG_SCHEDULED,
   loadTrams,
   londonTime,

@@ -25,6 +25,8 @@ export interface Fetched {
 }
 
 export type FetchLine = (id: string) => Promise<Fetched>;
+/** One TfL path (`/crowding/…/Live`), one try: what fails is asked again later (§13.2). */
+export type FetchPath = (path: string) => Promise<Fetched>;
 
 export interface TflDeps {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -50,9 +52,28 @@ const retryable = (status: number): boolean => status === 429 || status >= 500;
 
 type Try = Fetched & { retry: boolean; wait: number | null };
 
+/** A crowding request's deadline: it waits for nothing, so a slow one is dropped. */
+export const PATH_DEADLINE_MS = 4_000;
+
+const keyed = (key: string | undefined) => ({
+  query: key ? `?app_key=${encodeURIComponent(key)}` : '',
+  hide: (s: string): string => (key ? s.split(key).join('***') : s),
+});
+
+export function tflPath(key: string | undefined, deps: TflDeps): FetchPath {
+  const { query, hide } = keyed(key);
+  return async (path) => {
+    const {
+      retry: _retry,
+      wait: _wait,
+      ...out
+    } = await once(`${TFL}${path}${query}`, deps, PATH_DEADLINE_MS, 1, hide);
+    return out;
+  };
+}
+
 export function tflLine(key: string | undefined, deps: TflDeps): FetchLine {
-  const query = key ? `?app_key=${encodeURIComponent(key)}` : '';
-  const hide = (s: string): string => (key ? s.split(key).join('***') : s);
+  const { query, hide } = keyed(key);
   return async (id) => {
     const url = `${TFL}/Line/${encodeURIComponent(id)}/Arrivals${query}`;
     const end = deps.now() + DEADLINE_MS;

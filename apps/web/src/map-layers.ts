@@ -4,7 +4,7 @@
 import type { NetworkFile } from '@hum/geo';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { heatGeoJson, HEAT_COLOURS, type Heat } from './live/heat.ts';
-import { linesGeoJson, stationsGeoJson } from './lines.ts';
+import { linesGeoJson, linksGeoJson, stationsGeoJson } from './lines.ts';
 import { COLOURS } from './style.ts';
 
 const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...number[]] => [
@@ -55,6 +55,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
   map.addSource('hum-lines', { type: 'geojson', data: linesGeoJson(net) });
   map.addSource('hum-heat', { type: 'geojson', data: heatGeoJson(net, []) });
   map.addSource('hum-stations', { type: 'geojson', data: stationsGeoJson(net) });
+  map.addSource('hum-station-links', { type: 'geojson', data: linksGeoJson(net) });
 
   const lineLayout = {
     'line-cap': 'round' as const,
@@ -105,6 +106,37 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
       'line-opacity': OPACITY['line-core'].shown,
     },
   });
+  // Stops of one station complex, joined by a soft line under their dots.
+  const link = {
+    type: 'line' as const,
+    source: 'hum-station-links',
+    minzoom: 12,
+    layout: { 'line-cap': 'round' as const },
+  };
+  const linkPaint = {
+    'line-color': '#c9d1d9',
+    'line-opacity': zoomed(12, 0.2, 14, 0.45),
+    'line-width': zoomed(12, 1, 14, 2, 16, 3),
+  };
+  map.addLayer({
+    ...link,
+    id: 'station-link',
+    filter: ['!', ['get', 'reach']],
+    paint: linkPaint,
+  });
+  map.addLayer({
+    ...link,
+    id: 'station-reach',
+    filter: ['get', 'reach'],
+    layout: { 'line-cap': 'butt' }, // round caps would close up the dashes
+    // Fainter: it spans a few hundred metres, and must not read as track.
+    paint: {
+      ...linkPaint,
+      'line-opacity': zoomed(12, 0.12, 14, 0.3),
+      'line-width': zoomed(12, 1, 16, 2),
+      'line-dasharray': [2, 2],
+    },
+  });
   map.addLayer({
     id: 'station',
     type: 'circle',
@@ -122,7 +154,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
     source: 'hum-stations',
     minzoom: 13.5,
     layout: {
-      'text-field': ['get', 'name'],
+      'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 11,
       'text-offset': [0, 0.9],

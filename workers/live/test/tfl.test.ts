@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEADLINE_MS, MAX_TRIES, tflLine, type TflDeps } from '../src/poll/tfl.ts';
+import {
+  DEADLINE_MS,
+  MAX_TRIES,
+  PATH_DEADLINE_MS,
+  tflLine,
+  tflPath,
+  type TflDeps,
+} from '../src/poll/tfl.ts';
 
 type Reply = { status: number; headers?: Record<string, string>; body?: string } | 'drop' | 'hang';
 
@@ -145,5 +152,34 @@ describe('tflLine (one line per request, retried; SPEC §4.4 rate limits)', () =
       error: 'SyntaxError',
       tries: 1,
     });
+  });
+});
+
+describe('tflPath (crowding, §13.2)', () => {
+  it('asks once, with the key, and returns the body', async () => {
+    const key = 'k3y-0123456789abcdef';
+    const f = fake([{ status: 200, body: '{"dataAvailable":true,"percentageOfBaseline":0.3}' }]);
+    const r = await tflPath(key, f.deps)('/crowding/940GZZLUKSX/Live');
+    expect(f.urls).toEqual([`https://api.tfl.gov.uk/crowding/940GZZLUKSX/Live?app_key=${key}`]);
+    expect(r).toMatchObject({ ok: true, tries: 1, body: { percentageOfBaseline: 0.3 } });
+    expect(JSON.stringify(r)).not.toContain(key);
+  });
+
+  it('does not retry a refusal, and hides the key in its detail', async () => {
+    const key = 'k3y-0123456789abcdef';
+    const f = fake([{ status: 429, body: `slow down app_key=${key}` }, { status: 200 }]);
+    const r = await tflPath(key, f.deps)('/crowding/940GZZLUKSX/Live');
+    expect(r).toMatchObject({ ok: false, error: 'HTTP 429', tries: 1 });
+    expect(f.urls).toHaveLength(1);
+    expect(f.waits).toEqual([]);
+    expect(r.detail).toContain('app_key=***');
+    expect(JSON.stringify(r)).not.toContain(key);
+  });
+
+  it('gives up at its own, shorter deadline', async () => {
+    const f = fake(['hang']);
+    const r = await tflPath(undefined, f.deps)('/crowding/940GZZLUKSX/Live');
+    expect(r).toMatchObject({ ok: false, error: 'Timeout', tries: 1 });
+    expect(f.at()).toBe(1_000_000 + PATH_DEADLINE_MS);
   });
 });

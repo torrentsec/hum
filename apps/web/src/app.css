@@ -261,6 +261,120 @@ body {
   }
 }
 
+/* The station sheet (SPEC §11): non-modal, a panel at the right on wide screens and a
+   sheet along the bottom on narrow ones, clear of the buttons; the map stays usable. */
+#station {
+  position: fixed;
+  z-index: 5; /* above the map's own controls */
+  inset: calc(var(--top) + var(--button) + 0.5rem) var(--left) auto auto;
+  margin: 0;
+  inline-size: min(21rem, calc(100vw - 1.5rem));
+  max-block-size: calc(100vh - var(--button) - 5rem);
+  max-block-size: calc(100dvh - var(--button) - 5rem);
+  overflow: hidden;
+}
+
+/* The name and lines stay put; the times scroll under them. */
+#station[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.station-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Narrow screens: along the bottom, just above the credits (their height is measured into
+   --credits), which stay in view. */
+@media (max-width: 40rem) {
+  #station {
+    inset: auto 0 var(--credits, 0px);
+    inline-size: 100%;
+    max-inline-size: none;
+    /* A fixed height: the sheet doesn't jump as the times load, and the map knows what it covers. */
+    block-size: min(50vh, calc(100vh - var(--credits, 0px) - 7rem));
+    block-size: min(50dvh, calc(100dvh - var(--credits, 0px) - 7rem));
+    max-block-size: none;
+    border-radius: 12px 12px 0 0;
+    background: rgb(15 19 25);
+  }
+}
+
+.station-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.station-lines li,
+#station-board h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#station-board .group {
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--edge);
+}
+
+#station-board h3 {
+  flex-wrap: wrap;
+  margin: 0 0 0.3rem;
+  color: #e6edf3;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#station-board .platform {
+  color: var(--text);
+  font-weight: 400;
+}
+
+#station-board ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#station-board li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.1rem;
+}
+
+#station-board .when {
+  flex: none;
+  color: #e6edf3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Timetable trams: softer, as their dots are on the map. */
+#station-board .scheduled li {
+  color: var(--text);
+}
+
+#station .busy {
+  margin: 0 0 0.6rem;
+  color: #e6edf3;
+  font-size: 13px;
+}
+
+#station .note {
+  margin: 0.5rem 0 0;
+  color: var(--text);
+  font-size: 12px;
+}
+
 /* About: modal, centred, readable line length. */
 #about {
   inline-size: min(32rem, calc(100vw - 2rem));

@@ -9,7 +9,7 @@ import type { HeadwayFile, NetworkFile } from '@hum/geo';
 import hwFile from '../../../../apps/web/public/geo/headways.v1.json';
 import file from '../../../../apps/web/public/geo/network.v1.json';
 import type { Poller } from './poller.ts';
-import { tflLine, type FetchLine } from './tfl.ts';
+import { tflLine, tflPath, type FetchLine, type FetchPath, type TflDeps } from './tfl.ts';
 import { warmUp } from './warm.ts';
 
 /** `POLL` is "on" only where the experiment runs (a Preview first; one loop per account). */
@@ -37,21 +37,28 @@ export const shared: { poller: Poller | null } = { poller: null };
 // Compile the engine now: module load does not count against the 10 ms.
 if (POLL_ON) warmUp(network());
 
+const deps: TflDeps = {
+  fetch: (url, init) => fetch(url, init),
+  now: () => Date.now(),
+  sleep: (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+  timer: (ms, fire) => {
+    const id = setTimeout(fire, ms);
+    return () => {
+      clearTimeout(id);
+    };
+  },
+  random: () => Math.random(),
+};
+
 /** TfL, one line per request, retried as SPEC §4.4 says. Never logs the URL: it carries the key. */
 export function tflFetch(key: string | undefined): FetchLine {
-  return tflLine(key, {
-    fetch: (url, init) => fetch(url, init),
-    now: () => Date.now(),
-    sleep: (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      }),
-    timer: (ms, fire) => {
-      const id = setTimeout(fire, ms);
-      return () => {
-        clearTimeout(id);
-      };
-    },
-    random: () => Math.random(),
-  });
+  return tflLine(key, deps);
+}
+
+/** TfL crowding, one try per request (§13.2). */
+export function tflCrowd(key: string | undefined): FetchPath {
+  return tflPath(key, deps);
 }

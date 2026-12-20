@@ -14,12 +14,16 @@ import {
   originAllowed,
   parseEnvelope,
   parseOrigins,
+  readClientMessage,
+  stationFrame,
+  stationPath,
   tokenMatches,
   type Envelope,
   type Head,
 } from './protocol.ts';
+import { stationOf, type Board } from './poll/board.ts';
 import { Poller } from './poll/poller.ts';
-import { headways, network, POLL_ON, shared, tflFetch } from './poll/runtime.ts';
+import { headways, network, POLL_ON, shared, tflCrowd, tflFetch } from './poll/runtime.ts';
 
 /**
  * Secrets, set with `wrangler secret put` (never in config): INGEST_TOKEN, and
@@ -34,6 +38,8 @@ export type LiveEnv = Env & {
 
 /** A socket may ask for a resync at most this often. */
 const RESYNC_EVERY_MS = 5_000;
+/** A socket may ask for a station's board at most this often (the sheet asks every 30 s). */
+const STATION_EVERY_MS = 1_000;
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), {
@@ -52,6 +58,7 @@ function parseOr(text: string | null, fallback: unknown): unknown {
 
 interface Attachment {
   lastResync: number;
+  lastStation: number;
 }
 
 export class LiveMap extends DurableObject<LiveEnv> {
@@ -103,6 +110,8 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const origins = parseOrigins(this.env.ORIGINS);
     const origin = request.headers.get('origin');
     if (POLL_ON) await this.startLoop();
+    const stationId = request.method === 'GET' ? stationPath(url.pathname) : null;
+    if (stationId !== null) return this.station(stationId, corsHeaders(origin, origins));
     switch (`${request.method} ${url.pathname}`) {
       case 'POST /ingest':
         if (POLL_ON) return json({ error: 'polling: this Worker fetches TfL itself' }, 409);
@@ -222,7 +231,8 @@ export class LiveMap extends DurableObject<LiveEnv> {
     if (!POLL_ON) return;
     const poller = this.poller();
     const retried = (info?.retryCount ?? 0) > 0;
-    const merged = await poller.step(Date.now(), tflFetch(this.env.TFL_APP_KEY), retried);
+    const key = this.env.TFL_APP_KEY;
+    const merged = await poller.step(Date.now(), tflFetch(key), retried, tflCrowd(key));
     // One line per step: joined with the platform's CPU time, it shows which estimates are off.
     if (poller.lastStep) console.info(JSON.stringify({ step: poller.lastStep, retried }));
     if (merged) {
@@ -242,27 +252,32 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ lastResync: 0 } satisfies Attachment);
+    server.serializeAttachment({ lastResync: 0, lastStation: 0 } satisfies Attachment);
     const head = this.load();
     if (head) server.send(helloFrame(head, Date.now()));
     return new Response(null, { status: 101, webSocket: client });
   }
 
   override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
-    if (typeof message !== 'string' || message.length > 256) return;
-    let type: unknown;
-    try {
-      type = (JSON.parse(message) as { type?: unknown }).type;
-    } catch {
+    if (typeof message !== 'string') return;
+    const msg = readClientMessage(message);
+    if (!msg) return;
+    const now = Date.now();
+    const saved = ws.deserializeAttachment() as Partial<Attachment> | null;
+    const att: Attachment = { lastResync: 0, lastStation: 0, ...saved };
+    if (msg.type === 'resync') {
+      if (now - att.lastResync < RESYNC_EVERY_MS) return;
+      ws.serializeAttachment({ ...att, lastResync: now } satisfies Attachment);
+      const head = this.load();
+      if (head) ws.send(helloFrame(head, now));
       return;
     }
-    if (type !== 'resync') return;
-    const now = Date.now();
-    const att = (ws.deserializeAttachment() as Attachment | null) ?? { lastResync: 0 };
-    if (now - att.lastResync < RESYNC_EVERY_MS) return;
-    ws.serializeAttachment({ lastResync: now } satisfies Attachment);
-    const head = this.load();
-    if (head) ws.send(helloFrame(head, now));
+    // A station's next trains (§11): on the socket, so an open sheet costs no
+    // request of its own (incoming messages count 1/20 of a request).
+    if (now - att.lastStation < STATION_EVERY_MS) return;
+    ws.serializeAttachment({ ...att, lastStation: now } satisfies Attachment);
+    const b = this.board(msg.id, now);
+    if (b) ws.send(stationFrame(b));
   }
 
   override webSocketClose(ws: WebSocket, code: number): void {
@@ -284,6 +299,27 @@ export class LiveMap extends DurableObject<LiveEnv> {
       return new Response(null, { status: 304, headers });
     }
     return new Response(head.snap, { headers });
+  }
+
+  /** Next trains at one station from the poller's latest predictions (§11); no upstream call. */
+  private station(id: string, cors: Record<string, string>): Response {
+    const b = this.board(id, Date.now());
+    if (!b) return json({ error: 'no such station' }, 404, cors);
+    return json(b, 200, cors);
+  }
+
+  /** A station's board, or null for an id that is not a station on the network. */
+  private board(id: string, now: number): Board | null {
+    if (stationOf(network(), id) === null) return null;
+    return (
+      (POLL_ON ? shared.poller?.board(id, now) : null) ?? {
+        id,
+        now,
+        live: false,
+        trains: [],
+        busy: null,
+      }
+    );
   }
 
   private health(cors: Record<string, string>): Response {

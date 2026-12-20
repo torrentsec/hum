@@ -90,6 +90,36 @@ export function pack(
   return slices.map((s) => s.lines);
 }
 
+/**
+ * Adds `n` small items of `weight` (crowding requests, §13.2) to `slices`:
+ * first into the room the lines' slices leave under the budget, then at most
+ * one slice of their own, so they cost at most one alarm a window however low
+ * the budget. Items that do not fit wait for the next window.
+ */
+export function topUp(
+  slices: readonly (readonly number[])[],
+  loads: readonly number[],
+  n: number,
+  weight: number,
+  budget: number,
+  item: number,
+  maxLines = MAX_LINES,
+): number[][] {
+  const out = slices.map((s) => [...s]);
+  let left = n;
+  out.forEach((s, i) => {
+    let load = loads[i] ?? 0;
+    while (left > 0 && s.length < maxLines && load + weight <= budget) {
+      s.push(item);
+      load += weight;
+      left--;
+    }
+  });
+  const own = Math.min(left, maxLines, Math.max(1, Math.floor(budget / weight)));
+  if (own > 0) out.push(Array.from({ length: own }, () => item));
+  return out;
+}
+
 export interface LineState {
   /** Predictions at its last poll that returned any (a prior until then). */
   weight: number;

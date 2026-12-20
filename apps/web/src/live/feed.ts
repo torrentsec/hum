@@ -6,7 +6,9 @@ import type { Delta, Snapshot } from '@hum/engine';
 
 export type FeedEvent =
   | { type: 'snapshot'; snap: Snapshot; net: string; sent: number | null }
-  | { type: 'delta'; delta: Delta; sent: number | null };
+  | { type: 'delta'; delta: Delta; sent: number | null }
+  /** A station's next trains (§11), the answer to `askStation`; checked by the sheet. */
+  | { type: 'station'; board: unknown; sent: null };
 
 export interface FeedHandlers {
   onEvent: (event: FeedEvent) => void;
@@ -36,13 +38,14 @@ export function backoff(attempt: number, random: () => number = Math.random): nu
 }
 
 /**
- * Parses one server frame. Returns the event, plus whether a resync is needed
- * (the delta's `seq` doesn't follow the last one seen).
+ * Parses one server frame. Returns the event, its `seq` (null for a frame
+ * outside the sequence), and whether a resync is needed (the delta's `seq`
+ * doesn't follow the last one seen).
  */
 export function readFrame(
   text: string,
   lastSeq: number | null,
-): { event: FeedEvent; seq: number; resync: boolean } | null {
+): { event: FeedEvent; seq: number | null; resync: boolean } | null {
   let msg: unknown;
   try {
     msg = JSON.parse(text);
@@ -64,6 +67,9 @@ export function readFrame(
       seq: snap.seq,
       resync: false,
     };
+  }
+  if (m['type'] === 'station') {
+    return { event: { type: 'station', board: m, sent: null }, seq: null, resync: false };
   }
   if (m['type'] === 'delta' && Array.isArray(m['t']) && typeof m['seq'] === 'number') {
     const delta = m as unknown as Delta;
@@ -94,6 +100,17 @@ export class LiveFeed {
 
   start(): void {
     this.connect();
+  }
+
+  /**
+   * Asks the server for a station's next trains (§11) on the open socket; the
+   * answer comes as a `station` event. False when the socket is not open.
+   */
+  askStation(id: string): boolean {
+    const ws = this.socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: 'station', id }));
+    return true;
   }
 
   stop(): void {
@@ -128,7 +145,7 @@ export class LiveFeed {
       if (typeof e.data !== 'string' || e.data === 'pong') return;
       const frame = readFrame(e.data, this.lastSeq);
       if (!frame) return;
-      this.lastSeq = frame.seq;
+      if (frame.seq !== null) this.lastSeq = frame.seq;
       this.handlers.onEvent(frame.event);
       if (frame.resync && ws.readyState === WebSocket.OPEN) ws.send('{"type":"resync"}');
     };

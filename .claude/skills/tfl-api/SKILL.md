@@ -160,12 +160,22 @@ work on `/Line/Mode/...`).
 - ✅ `GET /crowding/{naptan}/Live` (NaPTAN `940GZZLU…` form works) →
   `{ dataAvailable, percentageOfBaseline, timeUtc, timeLocal }`. 128 B,
   `cache-control: no-store`. `percentageOfBaseline` is a **ratio** (0.037 = 3.7 %).
-  Data lagged the request by ≈ 9 min. Which stations have data: ❓ probe once.
+  Data lagged the request by ≈ 9 min. ✅ `timeUtc` is ISO with `Z`, on the minute
+  ("2026-12-20T16:01:00.000Z", asked 6–9 min later).
+  ✅ Which stations have data (2026-12-20 16:07 UTC, all 509 network stations asked,
+  anonymous, 1 per 1.3 s, no 429): **tube 252 of 272, Elizabeth line 8 of 40, Overground
+  0 of 113, DLR 0 of 45, tram 0 of 39** (grouped by each station's first line). A
+  station without data answers 200 `{"dataAvailable": false}`.
+  ❓ Meaning, from TfL staff on the developer forum (not in the API docs): the share of
+  the busiest the station has been since data began (July 2019), measured over the last
+  5 min; usually 0–1, can exceed 1. Suggested words: quiet < 0.4, busy 0.4–0.7, very
+  busy > 0.7.
 - ✅ `GET /crowding/{naptan}/{Mon|Tue|…|Sun}` → `{ naptan, dayOfWeek, amPeakTimeBand,
 pmPeakTimeBand, isFound, isAlwaysQuiet, timeBands[96] }`, each band
   `{ timeBand: "HH:MM-HH:MM", percentageOfBaseLine }`: note the **capital L**,
   unlike Live. 15-min bands from 00:00. 5.4 KB, `no-store`: cache it ourselves.
-- Served by `GET /crowding/:naptan` on workers/live from the DO's own cache.
+- Served in the station board (`/station/:naptan` and the socket, SPEC §13.2) from the
+  DO's own memory; the DO polls Live inside its slices.
 
 ## Lifts and accessibility
 

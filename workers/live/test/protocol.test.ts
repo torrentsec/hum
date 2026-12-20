@@ -8,6 +8,9 @@ import {
   originAllowed,
   parseEnvelope,
   parseOrigins,
+  readClientMessage,
+  stationFrame,
+  stationPath,
   tokenMatches,
   type Envelope,
   type Head,
@@ -148,5 +151,37 @@ describe('origins', () => {
     });
     expect(corsHeaders('https://evil.example', allowed)).toEqual({});
     expect(corsHeaders(null, allowed)).toEqual({});
+  });
+});
+
+describe('station requests (§11)', () => {
+  it('takes a NaPTAN-shaped id from the path, else nothing', () => {
+    expect(stationPath('/station/940GZZLUKSX')).toBe('940GZZLUKSX');
+    expect(stationPath('/station/')).toBeNull();
+    expect(stationPath('/station/abc')).toBeNull();
+    expect(stationPath('/station/940GZZLUKSX/more')).toBeNull();
+    expect(stationPath('/station/..%2Fhealth')).toBeNull();
+    expect(stationPath('/stations/940GZZLUKSX')).toBeNull();
+  });
+
+  it('reads resync and station messages from a socket, and nothing else', () => {
+    expect(readClientMessage('{"type":"resync"}')).toEqual({ type: 'resync' });
+    expect(readClientMessage('{"type":"station","id":"940GZZLUKSX"}')).toEqual({
+      type: 'station',
+      id: '940GZZLUKSX',
+    });
+    expect(readClientMessage('{"type":"station","id":"../x"}')).toBeNull();
+    expect(readClientMessage('{"type":"station"}')).toBeNull();
+    expect(readClientMessage('{"type":"other"}')).toBeNull();
+    expect(readClientMessage('null')).toBeNull();
+    expect(readClientMessage('not json')).toBeNull();
+    expect(readClientMessage(`{"type":"resync","pad":"${'x'.repeat(300)}"}`)).toBeNull();
+  });
+
+  it('frames a board for the socket', () => {
+    const frame = JSON.parse(
+      stationFrame({ id: '940GZZLUKSX', now: 5, live: false, trains: [] }),
+    ) as unknown;
+    expect(frame).toEqual({ type: 'station', id: '940GZZLUKSX', now: 5, live: false, trains: [] });
   });
 });

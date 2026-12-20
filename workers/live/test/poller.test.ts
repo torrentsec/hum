@@ -5,7 +5,7 @@ import type { HeadwayFile, NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
 import { Poller, type Merged, type StepLog } from '../src/poll/poller.ts';
-import type { Fetched, FetchLine } from '../src/poll/tfl.ts';
+import type { Fetched, FetchLine, FetchPath } from '../src/poll/tfl.ts';
 import { synthetic, warmUp } from '../src/poll/warm.ts';
 
 const repo = new URL('../../../', import.meta.url);
@@ -78,14 +78,17 @@ async function run(
   t: ReturnType<typeof tfl>,
   start: number,
   windows: number,
+  crowd: FetchPath | null = null,
+  steps: StepLog[] = [],
 ): Promise<{ merged: Merged[]; end: number }> {
   const merged: Merged[] = [];
   let now = start;
-  for (let guard = 0; merged.length < windows && guard < 500; guard++) {
+  for (let guard = 0; merged.length < windows && guard < 1_000; guard++) {
     now = Math.max(now, p.nextAt(now));
     t.at(now);
-    const m = await p.step(now, t.fetch);
+    const m = await p.step(now, t.fetch, false, crowd);
     if (m) merged.push(m);
+    if (p.lastStep) steps.push(p.lastStep);
   }
   return { merged, end: now };
 }
@@ -466,11 +469,176 @@ describe('gap heat', () => {
   });
 });
 
+describe('station board', () => {
+  it("serves a station's next trains from the latest predictions, with no extra request", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    expect(p.board('940GZZLUCTN', start)?.live).toBe(false);
+    const log: string[] = [];
+    const { end } = await run(p, tfl(log), start, 2);
+    const requests = log.length;
+    const b = p.board('940GZZLUCTN', end);
+    expect(log).toHaveLength(requests);
+    expect(b?.live).toBe(true);
+    expect(b?.trains.length).toBeGreaterThan(2);
+    expect(b?.trains.every((t) => t.line === 'northern' && t.eta >= end - 30_000)).toBe(true);
+    expect(b?.trains.map((t) => t.eta)).toEqual(b?.trains.map((t) => t.eta).sort((x, y) => x - y));
+    expect(b?.trains.some((t) => t.dest !== null && t.platform !== null)).toBe(true);
+    expect(p.board('940GZZNOWHERE', end)).toBeNull();
+  });
+
+  it("keeps a line's last predictions while its polls fail, then stops showing them", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { end } = await run(p, tfl([]), start, 1);
+    const before = p.board('940GZZLUCTN', end);
+    expect(before?.trains.length).toBeGreaterThan(0);
+    const failing = tfl([], new Set(['northern']));
+    const { end: later } = await run(p, failing, end, 2);
+    const during = p.board('940GZZLUCTN', later);
+    expect(during?.live).toBe(true);
+    expect(during?.trains.every((t) => t.at === before?.trains[0]?.at)).toBe(true);
+    expect(p.board('940GZZLUCTN', later + 3 * 60_000)?.live).toBe(false);
+  });
+});
+
 describe('warm-up', () => {
   it('runs the engine over made-up predictions for a tube line, the DLR and an Overground line', () => {
     const body = synthetic(net, 'victoria', Date.parse('2026-12-19T15:43:00Z'));
     expect(body.length).toBeGreaterThan(20);
     expect(warmUp(net, 1)).toBeGreaterThan(60);
     expect(synthetic(net, 'no-such-line', 0)).toEqual([]);
+  });
+});
+
+describe('live station busyness in the slices (§13.2)', () => {
+  /** A fake TfL crowding API: every station has data, measured 9 minutes ago. */
+  function crowding(paths: string[]) {
+    let now = 0;
+    const fetch: FetchPath = (path) => {
+      paths.push(path);
+      const live = path.endsWith('/Live');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        receivedAt: now + 50,
+        date: now,
+        body: live
+          ? {
+              dataAvailable: true,
+              percentageOfBaseline: 0.42,
+              timeUtc: new Date(now - 9 * 60_000).toISOString(),
+            }
+          : { isFound: false },
+        error: null,
+        cache: null,
+        tries: 1,
+        bytes: 128,
+        detail: null,
+      });
+    };
+    return { fetch, at: (t: number) => (now = t) };
+  }
+
+  it('plans its requests into the slices, one extra slice a window at most, and serves the value with the board', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const paths: string[] = [];
+    const c = crowding(paths);
+    const t = tfl([]);
+    // One clock for both fakes.
+    const both = {
+      fetch: t.fetch,
+      at: (now: number) => {
+        c.at(now);
+        return t.at(now);
+      },
+    };
+    const steps: StepLog[] = [];
+    const { merged, end } = await run(p, both, start, 4, c.fetch, steps);
+    // The first window was planned before the poller saw a crowding fetch; then
+    // the room in the lines' slices and one slice of their own, growing with the budget.
+    const asked = merged.slice(1).map((m) => m.health.window?.crowd.asked ?? 0);
+    expect(asked.every((n) => n > 0 && n <= 30)).toBe(true);
+    expect(asked[2]).toBeGreaterThanOrEqual(12);
+    const slices = steps.filter((s) => s.kind === 'slice');
+    for (const s of slices) {
+      const n = (s.crowd?.live ?? 0) + (s.crowd?.day ?? 0);
+      // ≤ 12 items a slice, so ≤ 36 subrequests with every line retried twice.
+      expect((s.lines?.length ?? 0) + n).toBeLessThanOrEqual(12);
+    }
+    for (const w of new Set(slices.map((s) => s.window))) {
+      const own = slices.filter((s) => s.window === w && (s.lines?.length ?? 0) === 0);
+      expect(own.length).toBeLessThanOrEqual(1);
+    }
+    // No crowding request in a part: heavy lines use their whole budget.
+    expect(steps.filter((s) => s.kind === 'part').every((s) => s.crowd === undefined)).toBe(true);
+    const id = /^\/crowding\/([0-9A-Z]+)\/Live$/.exec(paths[0] ?? '')?.[1] ?? '';
+    expect(p.board(id, end)?.busy).toMatchObject({ now: 0.42, usual: null });
+    const last = merged.at(-1)?.health;
+    expect(last?.crowd.has).toBeGreaterThan(0);
+    expect(merged.reduce((n, m) => n + (m.health.window?.crowd.asked ?? 0), 0)).toBe(paths.length);
+    // The checkpoint carries it to a restored poller.
+    const back = Poller.create(net, end, JSON.parse(p.checkpoint(end)));
+    expect(back.board(id, end)?.busy).toEqual(p.board(id, end)?.busy);
+  });
+
+  it('keeps to 30 requests a window when a failure replans it', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const c = crowding([]);
+    const t = tfl([]);
+    const both = {
+      fetch: t.fetch,
+      at: (now: number) => {
+        c.at(now);
+        return t.at(now);
+      },
+    };
+    const { end } = await run(p, both, start, 3, c.fetch);
+    // The next window's first two steps run, then one fails and is retried.
+    let now = end;
+    for (let i = 0; i < 2; i++) {
+      now = Math.max(now, p.nextAt(now));
+      both.at(now);
+      await p.step(now, t.fetch, false, c.fetch);
+    }
+    now = p.nextAt(now);
+    both.at(now);
+    await p.step(now, t.fetch, true, c.fetch);
+    const steps: StepLog[] = [];
+    const { merged } = await run(p, both, now, 1, c.fetch, steps);
+    expect(merged[0]?.health.window?.crowd.asked).toBeLessThanOrEqual(30);
+    const own = steps.filter((s) => s.kind === 'slice' && (s.lines?.length ?? 0) === 0);
+    expect(own.length).toBeLessThanOrEqual(1);
+  });
+
+  it("takes busyness from a complex's own stops, not one it reaches", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { end } = await run(p, tfl([]), start, 1);
+    const saved = JSON.parse(p.checkpoint(end)) as { crowd: unknown };
+    const at = end - 9 * 60_000;
+    saved.crowd = [
+      ['910GFRNDXR', 1, 0.42, at, end + 600_000],
+      ['940GZZLUBBN', 0, null, null, end + 86_400_000],
+    ];
+    const back = Poller.create(net, end, saved);
+    // Barbican lists the Elizabeth line at Farringdon, but its busyness is its own.
+    expect(back.board('940GZZLUBBN', end)?.busy).toBeNull();
+    expect(back.board('940GZZLUFCN', end)?.busy?.now).toBe(0.42);
+    expect(back.board('910GFRNDXR', end)?.busy?.now).toBe(0.42);
+    // The answer names the stop asked about.
+    expect(back.board('910GFRNDXR', end)?.id).toBe('910GFRNDXR');
+  });
+
+  it('asks nothing without a crowding fetch', async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const steps: StepLog[] = [];
+    const { end } = await run(p, tfl([]), start, 1, null, steps);
+    expect(steps.every((s) => s.crowd === undefined)).toBe(true);
+    expect(p.board('940GZZLUCTN', end)?.busy).toBeNull();
+    expect(p.health().crowd).toMatchObject({ has: 0, none: 0 });
   });
 });

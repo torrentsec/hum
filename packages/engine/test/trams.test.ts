@@ -6,6 +6,7 @@ import {
   loadTrams,
   londonTime,
   scheduledTrams,
+  tramsAt,
   type TramTimetable,
 } from '../src/trams.ts';
 import { realNetworkFile } from './helpers.ts';
@@ -83,6 +84,46 @@ describe('scheduledTrams on a small timetable', () => {
   });
 });
 
+describe('tramsAt', () => {
+  // Stops 0 → 1 → 2 on segments 10 and 11; one journey at 06:00, one at 06:10.
+  const segments: { from: number; to: number }[] = [];
+  segments[10] = { from: 0, to: 1 };
+  segments[11] = { from: 1, to: 2 };
+  const tt: TramTimetable = {
+    line: 7,
+    routes: [{ mins: [0, 2, 5], segs: [10, 11], total: 5 }],
+    days: { weekday: [360, 0, 370, 0], saturday: [], sunday: [] },
+  };
+  const at = (hhmmss: string) => Date.parse(`2026-12-21T${hhmmss}Z`);
+
+  it('lists the trams calling at a stop, soonest first, with where they go', () => {
+    expect(tramsAt(tt, segments, 1, at('05:55:00'))).toEqual([
+      { dest: 2, at: at('06:02:00') },
+      { dest: 2, at: at('06:12:00') },
+    ]);
+    // Half a minute after a tram was due it is still listed; a minute after, not.
+    expect(tramsAt(tt, segments, 1, at('06:02:20')).map((c) => c.at)).toEqual([
+      at('06:02:00'),
+      at('06:12:00'),
+    ]);
+    expect(tramsAt(tt, segments, 1, at('06:03:00')).map((c) => c.at)).toEqual([at('06:12:00')]);
+  });
+
+  it('looks only so far ahead, and never lists the stop a journey ends at', () => {
+    expect(tramsAt(tt, segments, 0, at('05:55:00'), 10 * 60_000)).toEqual([
+      { dest: 2, at: at('06:00:00') },
+    ]);
+    expect(tramsAt(tt, segments, 2, at('05:55:00'))).toEqual([]);
+  });
+
+  it("lists the night's last trams after midnight, from the day before's timetable", () => {
+    // Sunday's service runs on past midnight: a journey at 24:10 is Monday 00:10.
+    const late: TramTimetable = { ...tt, days: { ...tt.days, sunday: [1450, 0] } };
+    expect(tramsAt(late, segments, 1, at('00:05:00'))).toEqual([{ dest: 2, at: at('00:12:00') }]);
+    expect(tramsAt(late, segments, 1, at('00:13:00'))).toEqual([]);
+  });
+});
+
 describe('scheduledTrams on the real timetable', () => {
   const tt = loadTrams(file, net);
 
@@ -109,6 +150,14 @@ describe('scheduledTrams on the real timetable', () => {
     expect(sunday).toBeGreaterThan(8);
     expect(sunday).toBeLessThan(trams.length);
     expect(scheduledTrams(tt, Date.parse('2026-12-21T03:00:00Z'))).toEqual([]);
+  });
+
+  it('lists trams calling at a real stop on a weekday morning', () => {
+    if (!tt) throw new Error('no timetable');
+    const stop = net.stations.findIndex((s) => s.lines.includes(tram) && /Wimbledon/.test(s.name));
+    const calls = tramsAt(tt, net.segments, stop, Date.parse('2026-12-21T08:00:00Z'));
+    expect(calls.length).toBeGreaterThan(3);
+    expect(calls.every((c) => net.stations[c.dest]?.lines.includes(tram))).toBe(true);
   });
 
   it('moves each tram forward between two moments 10 s apart', () => {

@@ -139,7 +139,7 @@ describe('poller', () => {
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const { merged } = await run(p, t, start, 6);
-    expect(merged.map((m) => m.health.budget)).toEqual([2_000, 3_000, 3_500, 4_000, 4_500, 4_500]);
+    expect(merged.map((m) => m.health.budget)).toEqual([2_000, 3_000, 3_500, 4_000, 4_000, 4_000]);
     expect(merged.map((m) => m.seq)).toEqual([W0, W0 + 1, W0 + 2, W0 + 3, W0 + 4, W0 + 5]);
     const slices = merged.map((m) => m.health.window?.slices ?? 0);
     expect(slices[5]).toBeLessThan(slices[0] ?? 0);

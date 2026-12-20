@@ -60,18 +60,21 @@ const PRIOR: Readonly<Record<string, number>> = {
 const DEFAULT_WEIGHT = 300;
 
 /**
- * Warm parse + engine time per prediction (µs), measured per line on live
- * `/Line/{id}/Arrivals` responses (2026-12-20): tube 4.7–6.4, DLR 13.6 (no
- * vehicle ids, so larger groups to chain), Overground and Elizabeth line 2.4–2.7.
+ * CPU per prediction (µs) on Cloudflare: a least-squares fit of 742 slices'
+ * `cpuTimeMs` against their lines' predictions (Preview `cf-poll`, 2026-12-20,
+ * with the key): tube 8.6, DLR 14.5 (no vehicle ids, so larger groups to
+ * chain), Overground 4.0, Elizabeth line 4.5. About 1.4× this container's.
  */
 const COST_US: Readonly<Record<string, number>> = {
-  tube: 6,
-  dlr: 14,
-  overground: 3,
-  'elizabeth-line': 3,
+  tube: 9,
+  dlr: 15,
+  overground: 4,
+  'elizabeth-line': 5,
 };
-/** Per line in a slice: its request, its scope and its own groups. */
-const LINE_US = 100;
+/** Per line in a slice: its request, its parse and its scope (fit: 0.26 ms). */
+const LINE_US = 300;
+/** Per slice, whatever its lines (fit: 0.16 ms). */
+const SLICE_US = 200;
 
 /** A checkpoint older than this is not restored (as on the home server, §4.2). */
 export const MAX_CHECKPOINT_AGE_MS = 5 * 60_000;
@@ -301,7 +304,7 @@ export class Poller {
     const due = [...this.lines]
       .filter(([, s]) => s.next <= window)
       .map(([line, s]) => ({ line, weight: this.cost(line, s.weight) }));
-    const groups = pack(due, this.budget.budget);
+    const groups = pack(due, this.budget.budget - SLICE_US);
     const times = sliceTimes(start, now, groups.length);
     const steps: Step[] = groups.map((lines, i) => ({
       kind: 'slice',
@@ -327,7 +330,7 @@ export class Poller {
         line,
         weight: this.cost(line, this.lines.get(line)?.weight ?? DEFAULT_WEIGHT),
       })),
-      this.budget.budget,
+      this.budget.budget - SLICE_US,
     );
     const times = sliceTimes(plan.window * WINDOW_MS, now, groups.length);
     plan.steps = groups.map((lines, i): Step => ({ kind: 'slice', at: times[i] ?? now, lines }));

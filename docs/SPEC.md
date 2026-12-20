@@ -675,6 +675,37 @@ ending at N keep the last arrival time. `gap = now − lastArrival`.
 `ratio = gap / expected` → level 1 at ≥ 1.5, 2 at ≥ 2, 3 at ≥ 3. Suppressed when the
 line has no service in that band (night) or < 3 trains are on the line.
 
+**As built in the Durable Object (2026-12-20, Cloudflare-only, §4.4).** First cut,
+the timetable prior alone; the learned EWMA waits for Phase 2b (it needs the
+`headway` table, and the free plan's 100k row writes a day mean batching it):
+
+- Each `Arrival` carries `seg`, the segment the train just completed (the
+  segment ending at the station). The DO keeps `last[seg]` in memory. A segment
+  with no arrival since the object started counts from the first window its line
+  answered in, so a restart never shows a fake gap.
+- **Expected headway**: `headways.v1.json` (built like the trams, §5.6): from
+  `/Line/{id}/Timetable/{start}` for every pattern start and its direction, each
+  known journey is run along its `stationIntervals`; trains passing each directed
+  segment are counted per day type (Mon–Thu, Fri, Sat, Sun) and London hour
+  (04:00–03:59). Journeys another start's timetable already lists (through
+  trains, ±1 min at the shared stop) are dropped, as for trams. `expected =
+3600 / trains per hour`; no trains that hour (or a segment the timetables
+  never pass) means no heat. Bundled with the Worker (≈ 1,200 segments × 4 day
+  types × 24 hours, one byte each).
+- **Level** needs both the ratio and an absolute excess, so a 3-minute gap on a
+  2-minute line stays calm: level 1 at ratio ≥ 1.5 and `gap − expected` ≥ 2 min,
+  2 at ≥ 2 and ≥ 4 min, 3 at ≥ 3 and ≥ 8 min.
+- **Suppressed** for a line with < 3 trains on it, and for a line whose data is
+  not fresh this window (TfL failed or it coasted): no new arrivals would read as
+  a gap. Trams (timetable only, §5.6) never get gap heat.
+- Computed at each window's merge. The snapshot and every delta carry the whole
+  current list `[[seg, level], …]` (a few hundred pairs at most); a client
+  replaces its list with each message's.
+- **Client**: a warm glow under the line core on heated segments (amber, orange,
+  red by level), following the line filter; a "Long gaps glow warm" checkbox in
+  the Lines panel, on by default. About explains it: "the gap since the last
+  train is well above what the timetable plans".
+
 **NR delay.** Segment heat from the max `delaySec` of trains on or recently past the
 segment (10 min decay): level 1 at ≥ 3 min, 2 at ≥ 8 min, 3 at ≥ 15 min.
 

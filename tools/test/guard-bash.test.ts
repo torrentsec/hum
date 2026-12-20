@@ -146,6 +146,8 @@ describe('guard-bash: deploys, history, attribution', () => {
     'pnpm --filter @hum/web publish:prod; pnpm --filter @hum/other deploy:prod',
     'cd workers/live && pnpm deploy:prod',
     'npm run deploy:prod --prefix workers/live',
+    'pnpm --filter @hum/live deploy:prod > log --name x',
+    'pnpm --filter @hum/live deploy:prod $(cat args)',
     // The Cloudflare API: this app's deployments only.
     'curl -X POST "https://api.cloudflare.com/client/v4/accounts/x/pages/projects/layered/deployments" -F a=b',
     'curl -sS -X DELETE https://api.cloudflare.com/client/v4/accounts/x/pages/projects/layered',
@@ -175,6 +177,8 @@ describe('guard-bash: deploys, history, attribution', () => {
     'pnpm --filter @hum/live deploy:prod',
     'CLOUDFLARE_API_TOKEN=proxy-injected pnpm --filter @hum/live deploy:prod',
     'pnpm check && pnpm --filter @hum/web publish:prod',
+    'pnpm --filter @hum/live deploy:prod > /tmp/deploy.log 2>&1; echo "exit $?"',
+    'pnpm --filter @hum/web publish:prod >> web.log',
     'rg -n "deploy:prod" CLAUDE.md',
     'curl -sS https://api.cloudflare.com/client/v4/accounts/x/pages/projects/layered',
     'curl -sS -X GET https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/veylo/settings',

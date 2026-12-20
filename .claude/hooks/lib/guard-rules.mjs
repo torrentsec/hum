@@ -182,7 +182,11 @@ const PINNED = {
 function checkPinnedDeploy(command) {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     if (!/\b(?:pnpm|npm|yarn|bun)\b.*\b(?:deploy|publish):prod\b/.test(segment)) continue;
-    const bare = segment.trim().replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*/, '');
+    // Drop leading VAR=x assignments and trailing output redirects (`> log 2>&1`).
+    const bare = segment
+      .trim()
+      .replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*/, '')
+      .replace(/(?:\s+(?:[12]?>>?\s*[\w./-]+|2>&1))+$/, '');
     if (bare !== PINNED.live && bare !== PINNED.web) {
       return `runs a production deploy in a form other than \`${PINNED.live}\` or \`${PINNED.web}\``;
     }

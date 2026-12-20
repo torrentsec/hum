@@ -31,6 +31,12 @@ transport operator.
   Elizabeth line stations also say how busy they are now and how busy they
   usually are at that time (an estimate about ten minutes old, checked every
   five minutes for all of them at once, not per visitor).
+- **One station, one name**: where a station has several stops (Liverpool Street
+  has the Tube, the Elizabeth line and the main line station), the map shows one
+  name and joins the stops with a soft line, and tapping any of them opens one
+  sheet with every line there. Farringdon's Elizabeth line platforms reach
+  Barbican and Liverpool Street's reach Moorgate, so those sheets list the
+  Elizabeth line too.
 - **About**: what the map shows, and the data credits.
 - **Installable**: add it to a phone's home screen or a desktop as an app.
 - Quiet status lines when it matters: the feed is paused, nothing is running

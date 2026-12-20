@@ -134,9 +134,31 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         on `cf-poll` (1280×800 and iPhone 13): King's Cross (11 groups), East Croydon (trams),
         no console errors. A dark block above the phone sheet was the sheet itself scrolling
         (headless Chromium); only the times scroll now, under a fixed name and lines.
-  - [ ] Next in Phase 4: overlays B5, B1, B2 (live busyness joins the station sheet), B3 (needs
-        NR lift credentials for its NR half; B4 needs Darwin); heat's EWMA of observed gaps
-        (Phase 2b).
+        After the review: the sheet asks on the live socket (`{"type":"station","id"}`, the
+        DO answers on that socket; `GET /station` only as a fallback), so an open sheet costs
+        no Worker request and 1/20 of a DO request per ask; tram stops refresh; a train listed
+        twice keeps its soonest entry; a line's predictions over 3 min old are left out; Esc
+        leaves the sheet open under the Lines panel. Checked: two asks, two answers, no HTTP.
+  - [x] B2 live station busyness (SPEC §13.2), 2026-12-20, Cloudflare only: a probe of all
+        509 stations found live crowding data at 260 (252 tube, 8 Elizabeth line; none on the
+        Overground, DLR or trams). The poller asks the ≈ 300 tube and Elizabeth line
+        stations: those with data every 5 min, those without once a day, as small items
+        packed into each window's slices (≤ 30 a window, one try), and today's usual day once
+        per station. The board carries `busy {now, at, usual}`; the sheet says "Busy now;
+        usually quiet at this time." with TfL's suggested cut-offs (< 0.4 quiet, < 0.7 busy).
+        On `cf-poll` (booted 16:32): 30 requests a window, none failed; 217 stations with
+        values by 16:36. A request costs ≈ 0.2 ms CPU (slices of 8–12 alone took 2–4 ms);
+        alarms a window 25 → 27.
+  - [x] Station complexes (Daniel, 2026-12-20: "Liverpool Street shows three different
+        stations"; "Farringdon and Barbican is one station for the Elizabeth line, as is
+        Moorgate and Liverpool Street"): stops sharing TfL's hub id are one complex (48 with
+        more than one stop), one label on the stop with the most lines, the stops joined by a
+        soft link; Barbican and Moorgate also hold the Elizabeth line stop their platforms
+        reach (dashed link). Any dot opens its complex's sheet: every line, one board from the
+        DO over all its stops (SPEC §11).
+  - [ ] Next in Phase 4: overlays B5, B1, B3 (needs NR lift credentials for its NR half; B4
+        needs Darwin); B2's halo layer on the map (snapshot `busy`); heat's EWMA of observed
+        gaps (Phase 2b). Opening a station from the keyboard (map features take no focus yet).
   - [ ] Heat follow-ups seen on `cf-poll` (Sunday): Circle seen at 62 % and H&C at 132 % with
         the Circle's north side held back, so shared-track trains may be credited to the wrong
         line; Piccadilly Turnham Green ↔ Acton Town glows level 3 most of the day (trains run
@@ -402,6 +424,21 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
   engineering work and the tracker misses some arrivals; dividing the expected gap by the
   share of the plan seen keeps local gaps visible without lighting whole lines. Cost: a
   line-wide disruption softens its own glow (the dots show it).
+- 2026-12-20 **Station complexes from TfL's hub ids, plus two hand-listed reaches**: the hub id
+  groups the stops riders call one station without a distance rule that would also merge
+  neighbours (the two Edgware Roads stay apart); Barbican and Moorgate are separate hubs, so
+  the Elizabeth line's long platforms are listed by hand (`REACHES`). The map keeps every
+  dot on its lines and only joins them, so the track stays true.
+- 2026-12-20 **Station times on the live socket**: the sheet asks over the WebSocket it already
+  has; incoming messages count 1/20 of a DO request and need no Worker request, where a GET
+  every 30 s per open sheet would have grown both quotas with the audience (review finding).
+- 2026-12-20 **Live busyness polled by the DO, packed into slices**: only what the slices left
+  over gave 2–8 requests a window (spare budget in pieces of ≈ 0.2 ms), too few for 260
+  stations every 5 min; packing them as 0.3 ms items fills the gaps and adds ≈ 1.5 alarms a
+  window. No SQLite rows: values live in the poller and ride the checkpoint row.
+- 2026-12-20 **Busyness words from TfL's forum guidance** (quiet < 0.4, busy < 0.7, else very
+  busy) on the share of the station's busiest, never a head count or "crowded"; the usual
+  value is TfL's day profile at the live value's time.
 - 2026-12-20 **Station times from the DO's own predictions**: the poller already holds every
   line's latest predictions, so a station board is a filter in memory; no per-user upstream
   call, so TfL requests stay constant. Destinations come from the network's names (the feed's

@@ -1024,6 +1024,25 @@ the OptiPlex, never in the DO: an outbound WebSocket cannot hibernate.
   line filter, About with attributions, PWA manifest, share URLs
   (`#map=z/lat/lon&lines=…`: MapLibre's `hash: 'map'` keeps the view in the `map`
   parameter and leaves the others alone; the view part is live since Phase 1).
+  - **Line filter** (Phase 4, first): a "Lines" button (top left, clear of the
+    credits, which can span the whole bottom edge; where the screen is too
+    narrow for both, the status line moves down below the buttons) opens a
+    non-modal panel (`<dialog popover>`, light dismiss, a visible Close) with a
+    checkbox per line: its colour and its name as plain text, in the network's
+    order, a thin rule between modes and no mode names (§2), plus "Show all" and
+    "Hide all". A hidden line's track fades to 12 % and its trains are not
+    drawn; stations stay. The button says how many lines show ("Lines · 3 of
+    20"). `lines=` in the URL hash lists the shown line ids, so a shared link
+    opens on the same lines: absent means all, an empty value none; ids the
+    network doesn't know are ignored, and a list with none it knows means all
+    (an old link never opens on an empty map). The Popover polyfill loads only
+    where the browser lacks popovers (Safari iOS before 18.3).
+  - **About** (Phase 4): an "About" button next to it opens a modal `<dialog>`
+    (Esc, a tap outside where `closedby` or its fallback works, and a Close
+    button): what the dots are (live predictions placed by estimate; trams from
+    the timetable), the independent-project notice and the §9 attributions. It
+    opens with an invoker command (`command="show-modal"`); the Invoker Commands
+    polyfill loads only where the browser lacks them.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 

@@ -4,7 +4,7 @@ import { loadNetwork, type Network } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
-import { Poller, type Merged } from '../src/poll/poller.ts';
+import { Poller, type Merged, type StepLog } from '../src/poll/poller.ts';
 import type { Fetched, FetchLine } from '../src/poll/tfl.ts';
 import { synthetic, warmUp } from '../src/poll/warm.ts';
 
@@ -83,6 +83,28 @@ async function run(
   return { merged, end: now };
 }
 
+/** Runs one window from `start`: the log of each step, and the merge. */
+async function oneWindow(
+  p: Poller,
+  t: ReturnType<typeof tfl>,
+  start: number,
+): Promise<{ steps: StepLog[]; merged: Merged }> {
+  const steps: StepLog[] = [];
+  let now = start;
+  for (let guard = 0; guard < 200; guard++) {
+    now = Math.max(now, p.nextAt(now));
+    t.at(now);
+    const m = await p.step(now, t.fetch);
+    if (m) return { steps, merged: m };
+    if (p.lastStep) steps.push(p.lastStep);
+  }
+  throw new Error('no merge');
+}
+
+/** The parts a line ran in, in order (e.g. ["1/2", "2/2"]). */
+const partsOf = (steps: StepLog[], id: string) =>
+  steps.filter((s) => s.kind === 'part' && s.lines?.[0]?.id === id).map((s) => s.part);
+
 describe('poller', () => {
   it('runs a window as slices of lines, then merges every train into one message', async () => {
     const log: string[] = [];
@@ -114,23 +136,96 @@ describe('poller', () => {
     expect(m.health.window?.lines).toBe(19);
   });
 
-  it('records each slice for the log: lines, estimates, predictions, body length', async () => {
+  it('records each step for the log: lines, estimates, predictions, body length', async () => {
     const t = tfl([]);
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
     const at = p.nextAt(start);
     t.at(at);
     expect(await p.step(at, t.fetch)).toBeNull();
-    const step = p.lastStep;
-    expect(step).toMatchObject({ kind: 'slice', window: W0, budget: FLOOR });
-    expect(step?.lines?.length).toBeGreaterThan(0);
-    for (const l of step?.lines ?? []) {
-      expect(l.est).toBeGreaterThanOrEqual(100);
-      expect(l).toMatchObject({ bytes: 1_000, ok: true });
-    }
+    expect(p.lastStep).toMatchObject({ kind: 'part', part: '1/3', window: W0, budget: FLOOR });
     // A step with nothing due logs nothing.
     expect(await p.step(at + 100, t.fetch)).toBeNull();
     expect(p.lastStep).toBeNull();
+    const { steps } = await oneWindow(p, t, at);
+    const slice = steps.find((s) => s.kind === 'slice');
+    expect(slice).toMatchObject({ kind: 'slice', window: W0, budget: FLOOR });
+    expect(slice?.lines?.length).toBeGreaterThan(0);
+    for (const l of slice?.lines ?? []) {
+      expect(l.est).toBeGreaterThanOrEqual(100);
+      expect(l).toMatchObject({ bytes: 1_000, ok: true });
+    }
+  });
+
+  it('runs a heavy line in parts on consecutive alarms: one fetch, then trips, then the update', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { steps, merged } = await oneWindow(p, t, start);
+    // By the Saturday counts: the Elizabeth line in three alarms, Northern and the DLR in two.
+    expect(partsOf(steps, 'elizabeth')).toEqual(['1/3', '2/3', '3/3']);
+    expect(partsOf(steps, 'northern')).toEqual(['1/2', '2/2']);
+    expect(partsOf(steps, 'dlr')).toEqual(['1/2', '2/2']);
+    expect(partsOf(steps, 'victoria')).toEqual([]);
+    // Back to back, heaviest first, before the light slices.
+    expect(steps.slice(0, 3).map((s) => s.part)).toEqual(['1/3', '2/3', '3/3']);
+    expect(steps.findIndex((s) => s.kind === 'slice')).toBeGreaterThan(
+      steps.findLastIndex((s) => s.kind === 'part'),
+    );
+    // One request per line, whatever its parts; each part logs the line's predictions.
+    expect(log).toHaveLength(19);
+    expect(log.filter((id) => id === 'northern')).toHaveLength(1);
+    const n = steps.filter((s) => s.lines?.[0]?.id === 'northern');
+    expect(n[0]?.lines?.[0]?.rows).toBeGreaterThan(100);
+    expect(n[1]?.lines?.[0]).toEqual(n[0]?.lines?.[0]);
+    expect(merged.health.window?.split).toEqual(
+      expect.arrayContaining(['elizabeth', 'northern', 'dlr']),
+    );
+    expect(merged.health.window?.split).not.toContain('victoria');
+    expect(merged.health.window).toMatchObject({ lines: 19, requests: 19 });
+    // The line's trains are on the map.
+    const northern = net.lineIdx.get('northern') ?? -1;
+    const trains = (JSON.parse(merged.snap) as { t: number[][] }).t.filter(
+      (x) => x[1] === northern,
+    );
+    expect(trains.length).toBeGreaterThan(40);
+  });
+
+  it("drops a heavy line's other parts when TfL does not answer for it", async () => {
+    const t = tfl([], new Set(['northern']));
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const { steps, merged } = await oneWindow(p, t, start);
+    expect(partsOf(steps, 'northern')).toEqual(['1/2']);
+    expect(steps.find((s) => s.lines?.[0]?.id === 'northern')?.lines?.[0]?.ok).toBe(false);
+    expect(merged.health.window?.failedLines).toEqual(['northern']);
+    expect(merged.health.window?.errors).toEqual({ 'HTTP 429': 1 });
+  });
+
+  it('sets aside a heavy line whose part ran out of CPU, without fetching it again', async () => {
+    const log: string[] = [];
+    const t = tfl(log);
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    // Up to the Northern line's first part; its second is killed and the platform retries it.
+    let now = start;
+    for (let guard = 0; guard < 100; guard++) {
+      now = Math.max(now, p.nextAt(now));
+      t.at(now);
+      await p.step(now, t.fetch);
+      if (p.lastStep?.part === '1/2' && p.lastStep.lines?.[0]?.id === 'northern') break;
+    }
+    now = p.nextAt(now);
+    t.at(now);
+    await p.step(now, t.fetch, true);
+    const { merged } = await run(p, t, now, 1);
+    const w = merged[0]?.health.window;
+    expect(w?.failedLines).toEqual(['northern']);
+    expect(w?.errors).toEqual({ Killed: 1 });
+    expect(log.filter((id) => id === 'northern')).toHaveLength(1);
+    expect(log).toHaveLength(19);
+    expect(p.health().budget).toBe(FLOOR);
   });
 
   it('grows its budget window by window, so fewer, larger slices run', async () => {

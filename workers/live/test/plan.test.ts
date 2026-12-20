@@ -9,6 +9,7 @@ import {
   initialBudget,
   MERGE_MS,
   pack,
+  parts,
   shrink,
   sliceTimes,
   WINDOW_MS,
@@ -74,6 +75,17 @@ describe('pack (first-fit decreasing)', () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ line: i, weight: 10 }));
     expect(pack(many, 100_000).map((s) => s.length)).toEqual([12, 12, 6]);
     expect(pack(lines, 2_000, 1)).toHaveLength(6);
+  });
+});
+
+describe('parts (a heavy line runs over consecutive alarms)', () => {
+  it('runs a line in one alarm up to the ceiling, then in two, then in three', () => {
+    expect(parts(500)).toBe(1);
+    expect(parts(CEILING)).toBe(1);
+    expect(parts(CEILING + 1)).toBe(2);
+    expect(parts(2 * CEILING)).toBe(2);
+    expect(parts(2 * CEILING + 1)).toBe(3);
+    expect(parts(10 * CEILING)).toBe(3);
   });
 });
 

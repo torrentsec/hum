@@ -1,6 +1,6 @@
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
-import { linesGeoJson, luminance, stationsGeoJson } from './lines.ts';
+import { linesGeoJson, linksGeoJson, luminance, stationsGeoJson } from './lines.ts';
 
 const net: NetworkFile = {
   v: 1,
@@ -47,6 +47,78 @@ describe('stationsGeoJson', () => {
     expect(stationsGeoJson(net).features.map((f) => f.geometry.coordinates)).toEqual([
       [0, 51.5],
       [0.01, 51.5],
+    ]);
+    expect(stationsGeoJson(net).features.map((f) => f.properties.label)).toEqual(['Alpha', 'Beta']);
+  });
+});
+
+describe('station complexes', () => {
+  // Three stops of one hub, Liverpool Street style, and a station whose
+  // Elizabeth line stop (C) is another's (REACHES: Moorgate reaches 910GLIVSTLL).
+  const hub = {
+    ...net,
+    stations: [
+      {
+        id: '940GZZLULVT',
+        name: 'Liverpool Street',
+        lon: 0,
+        lat: 51.5,
+        lines: [0, 1],
+        parent: 'H',
+      },
+      {
+        id: '910GLIVST',
+        name: 'London Liverpool Street',
+        lon: 0.002,
+        lat: 51.5,
+        lines: [1],
+        parent: 'H',
+      },
+      {
+        id: '910GLIVSTLL',
+        name: 'Liverpool Street',
+        lon: 0.001,
+        lat: 51.5,
+        lines: [1],
+        parent: 'H',
+      },
+      { id: '940GZZLUMGT', name: 'Moorgate', lon: -0.005, lat: 51.5, lines: [0] },
+    ],
+  };
+
+  it('labels each complex once, on its primary', () => {
+    expect(stationsGeoJson(hub).features.map((f) => f.properties.label)).toEqual([
+      'Liverpool Street',
+      '',
+      '',
+      'Moorgate',
+    ]);
+  });
+
+  it("links a hub's stops by the shortest tree, and dashes a reach", () => {
+    const fc = linksGeoJson(hub);
+    expect(fc.features.map((f) => [f.properties.reach, f.geometry.coordinates])).toEqual([
+      [
+        false,
+        [
+          [0, 51.5],
+          [0.001, 51.5],
+        ],
+      ],
+      [
+        false,
+        [
+          [0.001, 51.5],
+          [0.002, 51.5],
+        ],
+      ],
+      [
+        true,
+        [
+          [-0.005, 51.5],
+          [0.001, 51.5],
+        ],
+      ],
     ]);
   });
 });

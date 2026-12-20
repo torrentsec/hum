@@ -1,15 +1,17 @@
 // The station sheet (docs/SPEC.md §11): tap or click a station dot for its next
 // trains. A non-modal `<dialog>` (markup in index.html), so the map stays
-// usable. Live times every 30 s while it is open and the tab visible, asked for
-// on the live socket (`GET /station/:naptan` when the socket is down or does
-// not answer); trams from the timetable already loaded.
+// usable. A dot opens its whole station complex: Liverpool Street's three stops
+// are one sheet. Live times every 30 s while it is open and the tab visible,
+// asked for on the live socket (`GET /station/:naptan` when the socket is down
+// or does not answer); trams from the timetable already loaded.
 
-import { tramsAt, type TramTimetable } from '@hum/engine';
+import { complexOf, tramsAt, type TramCall, type TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import {
   boardGroups,
   busyText,
+  linesAt,
   readBoard,
   stationNote,
   type Board,
@@ -107,7 +109,8 @@ export function startStationSheet(
   const index = new Map(net.stations.map((s, i) => [s.id, i]));
   const tram = net.lines.findIndex((l) => l.id === 'tram');
 
-  let station = -1;
+  /** The open complex's stops, primary first; empty when closed. */
+  let members: readonly number[] = [];
   let board: Board | null = null;
   let offset = 0; // server clock − client clock, from the last board
   let failed = false;
@@ -116,17 +119,24 @@ export function startStationSheet(
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let abort: AbortController | null = null;
 
-  const liveLines = (): boolean => (net.stations[station]?.lines ?? []).some((l) => l !== tram);
-  const openId = (): string | undefined => net.stations[station]?.id;
+  const liveLines = (): boolean => linesAt(net, members).some((l) => l !== tram);
+  const tramStops = (): number[] =>
+    members.filter((m) => net.stations[m]?.lines.includes(tram) ?? false);
+  /** The id the server knows the complex by: its primary's. */
+  const openId = (): string | undefined => net.stations[members[0] ?? -1]?.id;
 
   const render = (): void => {
     const now = Date.now();
     const tt = options.trams();
-    const hasTram = net.stations[station]?.lines.includes(tram) ?? false;
-    const calls = tt && hasTram ? tramsAt(tt, net.segments, station, now) : null;
+    const stops = tramStops();
+    const hasTram = stops.length > 0;
+    let calls: TramCall[] | null = null;
+    if (tt && hasTram) {
+      calls = stops.flatMap((m) => tramsAt(tt, net.segments, m, now)).sort((a, b) => a.at - b.at);
+    }
     // Live times are on the server's clock; the timetable's on ours.
-    const groups = boardGroups(net, station, board, null, now + offset).concat(
-      boardGroups(net, station, null, calls, now).filter((g) => g.scheduled),
+    const groups = boardGroups(net, members, board, null, now + offset).concat(
+      boardGroups(net, members, null, calls, now).filter((g) => g.scheduled),
     );
     boardEl.replaceChildren(...groups.map(renderGroup));
     const busy = busyText(board?.busy ?? null);
@@ -200,29 +210,28 @@ export function startStationSheet(
     timer = null;
     clearTimeout(waiting);
     abort?.abort();
-    station = -1;
+    members = [];
     if (dialog.open) dialog.close();
   };
 
   const open = (i: number): void => {
     const st = net.stations[i];
     if (!st) return;
-    station = i;
+    const complex = complexOf(net.stations, i);
+    members = complex?.members ?? [i];
     board = null;
     failed = false;
     askedAt = 0;
     clearTimeout(waiting);
     abort?.abort();
-    title.textContent = st.name;
+    title.textContent = complex?.name ?? st.name;
     linesList.replaceChildren(
-      ...[...st.lines]
-        .sort((a, b) => a - b)
-        .map((li) => {
-          const line = net.lines[li];
-          const item = el('li', '');
-          if (line) item.append(bar(line.colour), el('span', '', line.name));
-          return item;
-        }),
+      ...linesAt(net, members).map((li) => {
+        const line = net.lines[li];
+        const item = el('li', '');
+        if (line) item.append(bar(line.colour), el('span', '', line.name));
+        return item;
+      }),
     );
     render();
     if (!dialog.open) dialog.show();
@@ -255,7 +264,7 @@ export function startStationSheet(
 
   byId('station-close', HTMLButtonElement).addEventListener('click', close);
   dialog.addEventListener('close', () => {
-    if (station >= 0) close();
+    if (members.length > 0) close();
   });
   document.addEventListener('keydown', (e) => {
     // A modal (About) or a popover (Lines) on top handles its own Escape.
@@ -301,7 +310,7 @@ export function startStationSheet(
 
   return {
     received: (body) => {
-      const next = station < 0 ? null : readBoard(body);
+      const next = members.length === 0 ? null : readBoard(body);
       if (!next || next.id !== openId()) return; // late, for a station since closed
       abort?.abort(); // an HTTP request in flight is not needed now
       accept(next);

@@ -30,6 +30,7 @@ const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 const train = (line: string, platform: string | null, dest: string | null, mins: number) => ({
   line,
+  stop: 'S0' as string | null,
   platform,
   dest,
   eta: NOW + mins * MIN,
@@ -46,6 +47,9 @@ describe('readBoard', () => {
     expect(readBoard({ ...body, busy: { now: 'lots', at: 1 } })?.busy).toBeNull();
     expect(readBoard(null)).toBeNull();
     expect(readBoard({ ...body, live: 'yes' })).toBeNull();
+    // An older server names no stop.
+    const { stop: _, ...old } = train('victoria', null, null, 2);
+    expect(readBoard({ ...body, trains: [old] })?.trains[0]?.stop).toBeNull();
     expect(
       readBoard({ ...body, trains: [{ ...train('victoria', null, null, 2), eta: 'soon' }] }),
     ).toBeNull();
@@ -76,7 +80,7 @@ describe('boardGroups', () => {
   };
 
   it('groups live trains per line in network order, then per platform by its soonest train', () => {
-    const groups = boardGroups(net, 0, board, null, NOW);
+    const groups = boardGroups(net, [0], board, null, NOW);
     expect(groups.map((g) => [g.line, g.heading, g.rows.length])).toEqual([
       ['victoria', 'Southbound - Platform 1', 1],
       ['piccadilly', 'Westbound - Platform 2', 3],
@@ -87,9 +91,28 @@ describe('boardGroups', () => {
     expect(groups[1]?.rows.map((r) => r.when)).toEqual(['1 min', '4 min', '5 min']);
   });
 
+  it("lists a complex's lines together, naming the stop when two share a platform name", () => {
+    const two: Board = {
+      ...board,
+      trains: [
+        train('victoria', 'Platform 1', 'North End', 1),
+        { ...train('piccadilly', 'Platform 1', 'Middle', 2), stop: 'S1' },
+        train('piccadilly', 'Platform 1', 'North End', 3),
+        { ...train('piccadilly', 'Platform 2', 'Middle', 4), stop: 'S1' },
+      ],
+    };
+    const groups = boardGroups(net, [1, 0], two, null, NOW);
+    expect(groups.map((g) => [g.line, g.heading])).toEqual([
+      ['victoria', 'Platform 1'],
+      ['piccadilly', 'Platform 1 · North End'],
+      ['piccadilly', 'Platform 1 · Middle'],
+      ['piccadilly', 'Platform 2'],
+    ]);
+  });
+
   it('lists the timetable trams as scheduled, and nothing for trams without them', () => {
     const trams = [1, 2, 3, 4, 5].map((m) => ({ dest: 1, at: NOW + m * MIN }));
-    const groups = boardGroups(net, 0, null, trams, NOW);
+    const groups = boardGroups(net, [0], null, trams, NOW);
     expect(groups).toEqual([
       {
         line: 'tram',
@@ -100,8 +123,8 @@ describe('boardGroups', () => {
         rows: ['1 min', '2 min', '3 min', '4 min'].map((when) => ({ dest: 'North End', when })),
       },
     ]);
-    expect(boardGroups(net, 0, null, [], NOW)).toEqual([]);
-    expect(boardGroups(net, 9, board, null, NOW)).toEqual([]);
+    expect(boardGroups(net, [0], null, [], NOW)).toEqual([]);
+    expect(boardGroups(net, [9], board, null, NOW)).toEqual([]);
   });
 
   it('dates the board by its oldest data', () => {

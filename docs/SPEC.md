@@ -251,12 +251,12 @@ stays as it is: `/ingest` answers 409 while `POLL` is on.
 :00 and :30, so `seq = floor(ts / 30 s)` and clients are unchanged):
 
 1. **Slices** at W + 2 s + i·Δ (Δ = 24 s / k for k slices). A slice fetches
-   `/Line/{ids}/Arrivals` for its lines (comma list, one subrequest, 8 s timeout,
-   `app_key` from the optional secret `TFL_APP_KEY`), then parses, normalises
-   (clock offset from that response), builds trips and calls
-   `tracker.update(trips, receivedAt, lines)`: the tracker updates only those
-   lines (§5.2 step 5, scoped update). A failed fetch updates its lines with no
-   trips, so their trains go stale and age out as in §4.2.
+   `/Line/{id}/Arrivals` for each of its lines, in parallel (one request per
+   line, retried as below, 8 s deadline per line, `app_key` from the optional
+   secret `TFL_APP_KEY`), then parses, normalises (clock offset from each
+   response), builds trips and calls `tracker.update(trips, receivedAt, lines)`
+   for the lines that answered: the tracker updates only those lines (§5.2
+   step 5, scoped update). Lines that did not answer: see "Rate limits" below.
 2. **Merge** at W + 28 s: every train projected to the merge time with the
    clients' own linear extrapolation (wire.ts), then snapshot and delta, stored
    and sent through the same path as a push (§4.2 steps 2–3). Its `boot` is when
@@ -295,7 +295,33 @@ Worker's clock does not move while it computes):
    on another and the DO stays awake (no gap ≥ 10 s) while lines are running.
 
 `/health` gains `poll`: on, budget, ssthresh, slices and lines last window,
-predictions, failed lines, failures, boots, backed-off lines.
+predictions, failed lines, failures, boots, backed-off lines; and per window
+the TfL requests, cache hits, retries, failure reasons, the slowest response
+and one failure's detail (status, `server`, `x-cache`, `Retry-After`, the
+start of the body; never the URL or the key).
+
+**Rate limits** (✅ 2026-12-20, Preview `cf-poll`, no key): TfL answered
+**HTTP 429** to 5–13 of 8–14 requests a window. Calls from Cloudflare come from
+addresses shared with every other Worker, so the anonymous limit is spent before
+we call. The API sits behind a cache (`via: varnish`, `x-cache`,
+`s-maxage=60`): single-line URLs that other apps call too were cache hits
+(`age` 48–53 s), comma lists always misses. So:
+
+1. **One request per line, at its plain URL** (`/Line/{id}/Arrivals`, no query
+   without a key): a hit is served by the cache, which can answer when the
+   rate-limited origin would not. A hit is up to 60 s old; the engine already
+   works from each prediction's `timestamp` and the response's `Date` (§5.2).
+2. **Retry inside the invocation**: a 429, a 5xx or a network error is retried
+   up to twice, after `Retry-After` when it is ≤ 1.5 s (longer: no retry), else
+   after 0.3–0.8 s with jitter, within the line's 8 s deadline. Waiting costs
+   wall time, not CPU. At most 12 lines a slice, so ≤ 36 subrequests (limit 50).
+3. **A failed fetch is not a vanished train.** A line that answered in the
+   previous window and fails in this one is left alone: its trains keep their
+   last predictions and the merge projects them on (they still move). Only from
+   its second failed window in a row is it updated with no trips, so its trains
+   go stale and age out as in §4.2 (gone after 3 such windows: 2 minutes in all).
+4. With `TFL_APP_KEY` (registered: 500 calls a minute) the URLs carry `app_key`
+   and may miss the shared cache; the limit is then ours alone.
 
 **Quotas for one poll loop** (free plan, §10):
 
@@ -304,8 +330,8 @@ predictions, failed lines, failures, boots, backed-off lines.
 | DO duration 13,000 GB-s/day   | awake all day: 86,400 s × 0.125 GB = 10,800 GB-s                    |
 | DO requests 100k/day          | k + 1 alarms per window, k ≤ 10 at a peak: ≤ 32k/day, less at night |
 | SQLite rows written 100k/day  | head, meta and checkpoint per window: ≈ 5 × 2,880 ≈ 14k/day         |
-| Subrequests 50 per invocation | 1 per slice                                                         |
-| TfL                           | ≤ 20 calls a minute, constant whatever the audience (§2)            |
+| Subrequests 50 per invocation | 1 per line in the slice, ≤ 3 with retries; ≤ 12 lines: ≤ 36         |
+| TfL                           | ≤ 40 calls a minute + retries, constant whatever the audience (§2)  |
 
 **Only one poll loop per account, ever**: two would need 21,600 GB-s a day and
 every Durable Object on the account would stop for the rest of the UTC day. So a

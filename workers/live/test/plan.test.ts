@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  afterFailure,
   afterPoll,
   CEILING,
+  coasts,
   FLOOR,
   grow,
   initialBudget,
@@ -67,11 +69,17 @@ describe('pack (first-fit decreasing)', () => {
     expect(pack(lines, 0)).toEqual([[1], [2], [3], [4], [5], [6]]);
     expect(pack([], 1_000)).toEqual([]);
   });
+
+  it('puts at most 12 lines in a slice (each a request, retried up to twice: ≤ 36 of 50)', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ line: i, weight: 10 }));
+    expect(pack(many, 100_000).map((s) => s.length)).toEqual([12, 12, 6]);
+    expect(pack(lines, 2_000, 1)).toHaveLength(6);
+  });
 });
 
 describe('afterPoll (empty lines back off)', () => {
   it('polls an empty line without trains every 2, 4, 8 then 16 windows', () => {
-    let s = { weight: 100, empty: 0, next: 0 };
+    let s = { weight: 100, empty: 0, next: 0, ok: -1 };
     const gaps: number[] = [];
     let w = 10;
     for (let i = 0; i < 6; i++) {
@@ -84,16 +92,32 @@ describe('afterPoll (empty lines back off)', () => {
   });
 
   it('keeps polling every window while the line has trains or predictions', () => {
-    expect(afterPoll({ weight: 100, empty: 3, next: 0 }, 0, 2, 5)).toEqual({
+    expect(afterPoll({ weight: 100, empty: 3, next: 0, ok: 2 }, 0, 2, 5)).toEqual({
       weight: 100,
       empty: 0,
       next: 6,
+      ok: 5,
     });
-    expect(afterPoll({ weight: 100, empty: 3, next: 0 }, 420, 0, 5)).toEqual({
+    expect(afterPoll({ weight: 100, empty: 3, next: 0, ok: 2 }, 420, 0, 5)).toEqual({
       weight: 420,
       empty: 0,
       next: 6,
+      ok: 5,
     });
+  });
+});
+
+describe('a failed fetch (rate limits, SPEC §4.4)', () => {
+  const s = { weight: 300, empty: 0, next: 9, ok: 8 };
+
+  it('tries the line again next window, keeping what it knew', () => {
+    expect(afterFailure(s, 9)).toEqual({ weight: 300, empty: 0, next: 10, ok: 8 });
+  });
+
+  it('leaves the trains alone for one window, then lets them go stale', () => {
+    expect(coasts(s, 9)).toBe(true);
+    expect(coasts(afterFailure(s, 9), 10)).toBe(false);
+    expect(coasts({ ...s, ok: -1 }, 9)).toBe(false);
   });
 });
 

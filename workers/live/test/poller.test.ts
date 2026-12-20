@@ -4,7 +4,8 @@ import { loadNetwork, type Network } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { CEILING, FLOOR, MERGE_MS, WINDOW_MS } from '../src/poll/plan.ts';
-import { Poller, type Fetched, type FetchLines, type Merged } from '../src/poll/poller.ts';
+import { Poller, type Merged } from '../src/poll/poller.ts';
+import type { Fetched, FetchLine } from '../src/poll/tfl.ts';
 import { synthetic, warmUp } from '../src/poll/warm.ts';
 
 const repo = new URL('../../../', import.meta.url);
@@ -37,23 +38,26 @@ const ticks = [...new Set(fixture.frames.map((f) => f.t))].map((t) =>
 const W0 = Math.floor(Date.parse(fixture.frames[0]?.t ?? '') / WINDOW_MS);
 const FIXTURE_LINES = new Set(['northern', 'circle', 'district', 'piccadilly', 'dlr']);
 
-/** A fake TfL: the recorded poll of the window `now` falls in, for the lines asked. */
-function tfl(log: string[][], fail: ReadonlySet<string> = new Set()) {
+/** A fake TfL: the recorded poll of the window `now` falls in, for the line asked. */
+function tfl(log: string[], fail: ReadonlySet<string> = new Set()) {
   let now = 0;
-  const fetch: FetchLines = (ids) => {
-    log.push([...ids]);
+  const fetch: FetchLine = (id) => {
+    log.push(id);
     const k = Math.min(ticks.length - 1, Math.max(0, Math.floor(now / WINDOW_MS) - W0));
     const frames = ticks[k] ?? [];
     const f = frames[0];
     const skew = f ? Date.parse(f.receivedAt) - Date.parse(f.date) : 0;
-    const ok = !ids.some((id) => fail.has(id));
+    const ok = !fail.has(id);
     const out: Fetched = {
       ok,
       status: ok ? 200 : 429,
       receivedAt: now + 120,
       date: now - skew,
-      body: ok ? frames.flatMap((fr) => fr.data.filter((p) => ids.includes(p.lineId))) : null,
+      body: ok ? frames.flatMap((fr) => fr.data.filter((p) => p.lineId === id)) : null,
       error: ok ? null : 'HTTP 429',
+      cache: ok ? 'HIT' : 'MISS',
+      tries: ok ? 1 : 3,
+      detail: ok ? null : '429 server=test',
     };
     return Promise.resolve(out);
   };
@@ -80,7 +84,7 @@ async function run(
 
 describe('poller', () => {
   it('runs a window as slices of lines, then merges every train into one message', async () => {
-    const log: string[][] = [];
+    const log: string[] = [];
     const t = tfl(log);
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
@@ -90,9 +94,11 @@ describe('poller', () => {
     if (!m) return;
     expect(m.seq).toBe(W0);
     expect(m.ts).toBe(W0 * WINDOW_MS + MERGE_MS);
-    // At the floor every line but the smallest is a slice of its own.
-    expect(log.length).toBeGreaterThanOrEqual(15);
-    expect(new Set(log.flat()).size).toBe(19);
+    // At the floor every line but the smallest is a slice of its own; one request per line.
+    expect(m.health.window?.slices).toBeGreaterThanOrEqual(15);
+    expect(log).toHaveLength(19);
+    expect(new Set(log).size).toBe(19);
+    expect(m.health.window).toMatchObject({ requests: 19, hits: 19, retries: 0, failedLines: [] });
     const snap = JSON.parse(m.snap) as { seq: number; ts: number; t: unknown[] };
     expect(snap).toMatchObject({ seq: W0, ts: m.ts });
     expect(snap.t.length).toBeGreaterThan(200);
@@ -101,7 +107,7 @@ describe('poller', () => {
   });
 
   it('grows its budget window by window, so fewer, larger slices run', async () => {
-    const log: string[][] = [];
+    const log: string[] = [];
     const t = tfl(log);
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
@@ -114,7 +120,7 @@ describe('poller', () => {
   });
 
   it('backs off empty lines and keeps polling lines with trains', async () => {
-    const log: string[][] = [];
+    const log: string[] = [];
     const t = tfl(log);
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
@@ -122,12 +128,12 @@ describe('poller', () => {
     // The recording has 5 lines: the other 14 came back empty in the first window.
     expect(merged[0]?.health.backedOff).toHaveLength(14);
     expect(merged[1]?.health.window?.lines).toBe(5);
-    const second = log.slice(-(merged[1]?.health.window?.slices ?? 0)).flat();
+    const second = log.slice(-(merged[1]?.health.window?.lines ?? 0));
     expect(new Set(second)).toEqual(FIXTURE_LINES);
   });
 
   it('after a failed invocation, starts the budget again low and splits the slices left', async () => {
-    const log: string[][] = [];
+    const log: string[] = [];
     const t = tfl(log);
     const start = W0 * WINDOW_MS + 1_000;
     const p = Poller.create(net, start);
@@ -146,8 +152,8 @@ describe('poller', () => {
     expect(next.merged[0]?.health.budget).toBe(FLOOR * 2);
   });
 
-  it("ages out a failed line's trains and leaves the others alone", async () => {
-    const log: string[][] = [];
+  it("keeps a failed line's trains for a window, then ages them out; others are untouched", async () => {
+    const log: string[] = [];
     const t = tfl(log, new Set(['dlr']));
     const start = W0 * WINDOW_MS + 1_000;
     const ok = tfl([]);
@@ -158,20 +164,33 @@ describe('poller', () => {
     const count = (m: Merged | undefined) =>
       (JSON.parse(m?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter((x) => x[1] === dlr).length;
     expect(count(first.merged[0])).toBeGreaterThan(5);
-    const { merged } = await run(p, t, first.end, 3);
-    // A failed request fails every line of its slice.
-    expect(merged.every((m) => m.health.window?.failedLines.includes('dlr'))).toBe(true);
-    // The status says why, and how slow TfL was.
-    expect(merged[0]?.health.window?.errors).toEqual({ 'HTTP 429': 1 });
-    expect(merged[0]?.health.window?.slowestMs).toBe(120);
-    // Gone after 3 polls without a listing, except trains held at a terminus (up to 20 min).
-    const left = (JSON.parse(merged[2]?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter(
+    const { merged } = await run(p, t, first.end, 4);
+    // Only the line that failed fails: one request per line.
+    expect(merged.map((m) => m.health.window?.failedLines)).toEqual([
+      ['dlr'],
+      ['dlr'],
+      ['dlr'],
+      ['dlr'],
+    ]);
+    // The status says why, how hard it tried and how slow TfL was.
+    expect(merged[0]?.health.window).toMatchObject({
+      errors: { 'HTTP 429': 1 },
+      detail: '429 server=test',
+      retries: 2,
+      slowestMs: 120,
+    });
+    // The first failed window leaves its trains alone: a failed fetch is no evidence they left.
+    expect(merged[0]?.health.window?.coasted).toEqual(['dlr']);
+    expect(count(merged[0])).toBe(count(first.merged[0]));
+    expect(merged[1]?.health.window?.coasted).toEqual([]);
+    // Then gone after 3 windows without a listing, except trains held at a terminus (up to 20 min).
+    const left = (JSON.parse(merged[3]?.snap ?? '{"t":[]}') as { t: number[][] }).t.filter(
       (x) => x[1] === dlr,
     );
     expect(left.length).toBeLessThan(count(first.merged[0]) / 4);
     expect(left.every((x) => ((x[6] ?? 0) & 1) === 1)).toBe(true);
     const northern = net.lineIdx.get('northern') ?? -1;
-    const n = (JSON.parse(merged[2]?.snap ?? '') as { t: number[][] }).t.filter(
+    const n = (JSON.parse(merged[3]?.snap ?? '') as { t: number[][] }).t.filter(
       (x) => x[1] === northern,
     );
     expect(n.length).toBeGreaterThan(40);

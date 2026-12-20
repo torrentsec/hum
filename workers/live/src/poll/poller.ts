@@ -16,7 +16,9 @@ import {
   type TrackerState,
 } from '@hum/engine';
 import {
+  afterFailure,
   afterPoll,
+  coasts,
   grow,
   initialBudget,
   MERGE_MS,
@@ -28,19 +30,7 @@ import {
   type LineState,
 } from './plan.ts';
 
-/** One `/Line/{ids}/Arrivals` response. */
-export interface Fetched {
-  ok: boolean;
-  status: number;
-  /** When the response arrived (epoch ms, our clock). */
-  receivedAt: number;
-  /** HTTP `Date` (epoch ms), or null. */
-  date: number | null;
-  body: unknown;
-  error: string | null;
-}
-
-export type FetchLines = (ids: readonly string[]) => Promise<Fetched>;
+import type { Fetched, FetchLine } from './tfl.ts';
 
 /** Modes the engine positions (trams are drawn from the timetable, §5.6). */
 const MODES: ReadonlySet<string> = new Set(['tube', 'dlr', 'overground', 'elizabeth-line']);
@@ -95,10 +85,20 @@ interface WindowStats {
   slices: number;
   lines: number;
   predictions: number;
+  /** TfL requests, retries included. */
+  requests: number;
+  /** Responses the cache answered (`x-cache: HIT`). */
+  hits: number;
+  retries: number;
+  /** Lines TfL did not answer for, after retries. */
   failedLines: string[];
-  /** Why slices failed, e.g. `{ "HTTP 429": 3, "TimeoutError": 1 }`. */
+  /** Of those, the lines whose trains were left as they were (they answered last window). */
+  coasted: string[];
+  /** Why lines failed, e.g. `{ "HTTP 429": 3, "Timeout": 1 }`. */
   errors: Record<string, number>;
-  /** Slowest TfL response this window (ms). */
+  /** One failure's status, headers and start of body (never the URL). */
+  detail: string | null;
+  /** Slowest line this window, retries included (ms). */
   slowestMs: number;
 }
 
@@ -139,8 +139,13 @@ const emptyStats = (window: number): WindowStats => ({
   slices: 0,
   lines: 0,
   predictions: 0,
+  requests: 0,
+  hits: 0,
+  retries: 0,
   failedLines: [],
+  coasted: [],
   errors: {},
+  detail: null,
   slowestMs: 0,
 });
 
@@ -166,7 +171,7 @@ export class Poller {
     this.budget = budget;
     net.lines.forEach((l, i) => {
       if (MODES.has(l.mode))
-        this.lines.set(i, { weight: PRIOR[l.id] ?? DEFAULT_WEIGHT, empty: 0, next: 0 });
+        this.lines.set(i, { weight: PRIOR[l.id] ?? DEFAULT_WEIGHT, empty: 0, next: 0, ok: -1 });
     });
   }
 
@@ -199,7 +204,12 @@ export class Poller {
         typeof s.empty === 'number' &&
         typeof s.next === 'number'
       )
-        p.lines.set(line as number, { weight: s.weight, empty: s.empty, next: s.next });
+        p.lines.set(line as number, {
+          weight: s.weight,
+          empty: s.empty,
+          next: s.next,
+          ok: typeof s.ok === 'number' ? s.ok : -1,
+        });
     }
     return p;
   }
@@ -213,7 +223,7 @@ export class Poller {
    * Runs the step due at `now`, if any; a merge returns the message. `retried`:
    * the platform is retrying the invocation before this one, which failed.
    */
-  async step(now: number, fetch: FetchLines, retried = false): Promise<Merged | null> {
+  async step(now: number, fetch: FetchLine, retried = false): Promise<Merged | null> {
     if (retried) this.fail(now);
     const plan = this.planFor(now);
     const next = plan.steps[0];
@@ -313,48 +323,74 @@ export class Poller {
 
   private async slice(
     lines: readonly number[],
-    fetch: FetchLines,
+    fetch: FetchLine,
     window: number,
     now: number,
   ): Promise<void> {
-    const ids = lines.map((l) => this.net.lines[l]?.id ?? '');
-    const scope = new Set(lines);
-    const f = await fetch(ids);
-    this.stats.slices++;
-    this.stats.lines += lines.length;
-    this.stats.slowestMs = Math.max(this.stats.slowestMs, f.receivedAt - now);
-    if (!f.ok || !Array.isArray(f.body)) {
-      const why = f.error ?? `HTTP ${String(f.status)}`;
-      this.stats.errors[why] = (this.stats.errors[why] ?? 0) + 1;
-      // Their trains go stale and age out as when a mode fails (§4.2); no backoff.
-      const r = this.tracker.update([], f.receivedAt, scope);
-      this.gone.push(...r.gone);
-      this.stats.failedLines.push(...ids);
-      for (const l of lines) {
-        const s = this.lines.get(l);
-        if (s) this.lines.set(l, { ...s, next: window + 1 });
-      }
-      return;
-    }
-    const body = f.body as unknown[];
-    const rows = new Map<string, number>();
-    for (const item of body) {
-      const id = (item as { lineId?: unknown } | null)?.lineId;
-      if (typeof id === 'string') rows.set(id, (rows.get(id) ?? 0) + 1);
-    }
-    const offset = clockOffset([f]);
-    const preds = normalise(body, offset, f.receivedAt, this.net, emptyDropped());
-    const r = this.tracker.update(buildTrips(preds, this.net), f.receivedAt, scope);
+    const results = await Promise.all(lines.map((l) => fetch(this.net.lines[l]?.id ?? '')));
+    const st = this.stats;
+    st.slices++;
+    st.lines += lines.length;
+    const answered: { line: number; f: Fetched; body: unknown[] }[] = [];
+    const failed: { line: number; f: Fetched }[] = [];
+    results.forEach((f, i) => {
+      const line = lines[i] ?? -1;
+      st.requests += f.tries;
+      st.retries += f.tries - 1;
+      if (f.cache?.toUpperCase().startsWith('HIT')) st.hits++;
+      st.slowestMs = Math.max(st.slowestMs, f.receivedAt - now);
+      if (f.ok && Array.isArray(f.body)) answered.push({ line, f, body: f.body as unknown[] });
+      else failed.push({ line, f });
+    });
+    if (answered.length > 0) this.answered(answered, window);
+    if (failed.length > 0) this.failed(failed, window);
+  }
+
+  /** Lines TfL answered for: one scoped update for all of them. */
+  private answered(
+    answered: { line: number; f: Fetched; body: unknown[] }[],
+    window: number,
+  ): void {
+    const preds = answered.flatMap(({ f, body }) =>
+      normalise(body, clockOffset([f]), f.receivedAt, this.net, emptyDropped()),
+    );
+    const receivedAt = Math.max(...answered.map(({ f }) => f.receivedAt));
+    const scope = new Set(answered.map(({ line }) => line));
+    const r = this.tracker.update(buildTrips(preds, this.net), receivedAt, scope);
     this.gone.push(...r.gone);
-    this.stats.predictions += body.length;
     const trains = new Map<number, number>();
     for (const t of r.trains)
       if (scope.has(t.line)) trains.set(t.line, (trains.get(t.line) ?? 0) + 1);
-    for (const l of lines) {
-      const s = this.lines.get(l);
-      const id = this.net.lines[l]?.id ?? '';
-      if (s) this.lines.set(l, afterPoll(s, rows.get(id) ?? 0, trains.get(l) ?? 0, window));
+    for (const { line, body } of answered) {
+      this.stats.predictions += body.length;
+      const s = this.lines.get(line);
+      if (s) this.lines.set(line, afterPoll(s, body.length, trains.get(line) ?? 0, window));
     }
+  }
+
+  /**
+   * Lines TfL did not answer for. Those that answered last window keep their
+   * trains as they are (the merge still moves them on); the others are updated
+   * with no trips, so their trains go stale and age out as when a mode fails (§4.2).
+   */
+  private failed(failed: { line: number; f: Fetched }[], window: number): void {
+    const st = this.stats;
+    const stale = new Set<number>();
+    let at = 0;
+    for (const { line, f } of failed) {
+      const id = this.net.lines[line]?.id ?? '';
+      const why = f.error ?? `HTTP ${String(f.status)}`;
+      st.errors[why] = (st.errors[why] ?? 0) + 1;
+      st.detail = f.detail ?? st.detail;
+      st.failedLines.push(id);
+      const s = this.lines.get(line);
+      if (!s) continue;
+      if (coasts(s, window)) st.coasted.push(id);
+      else stale.add(line);
+      this.lines.set(line, afterFailure(s, window));
+      at = Math.max(at, f.receivedAt);
+    }
+    if (stale.size > 0) this.gone.push(...this.tracker.update([], at, stale).gone);
   }
 
   private merge(now: number, window: number): Merged {

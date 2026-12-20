@@ -51,6 +51,12 @@ export function shrink(b: Budget): Budget {
 }
 
 /**
+ * At most this many lines a slice: each is a request, retried up to twice, and
+ * an invocation may make 50 subrequests.
+ */
+export const MAX_LINES = 12;
+
+/**
  * Lines into slices, first-fit decreasing: heaviest line first, each into the
  * first slice it fits under the budget. A line heavier than the budget gets a
  * slice of its own (a line is one request and cannot be split).
@@ -58,11 +64,12 @@ export function shrink(b: Budget): Budget {
 export function pack(
   lines: readonly { line: number; weight: number }[],
   budget: number,
+  maxLines = MAX_LINES,
 ): number[][] {
   const sorted = [...lines].sort((a, b) => b.weight - a.weight || a.line - b.line);
   const slices: { lines: number[]; load: number }[] = [];
   for (const { line, weight } of sorted) {
-    const fit = slices.find((s) => s.load + weight <= budget);
+    const fit = slices.find((s) => s.load + weight <= budget && s.lines.length < maxLines);
     if (fit) {
       fit.lines.push(line);
       fit.load += weight;
@@ -80,6 +87,8 @@ export interface LineState {
   empty: number;
   /** The window it is next due in. */
   next: number;
+  /** The window of its last poll that TfL answered (-1: none yet). */
+  ok: number;
 }
 
 /** The longest a line with nothing on it goes unpolled: 16 windows, 8 minutes. */
@@ -93,9 +102,28 @@ const MAX_BACKOFF = 16;
 export function afterPoll(s: LineState, rows: number, trains: number, window: number): LineState {
   if (rows === 0 && trains === 0) {
     const empty = s.empty + 1;
-    return { weight: s.weight, empty, next: window + Math.min(MAX_BACKOFF, 2 ** empty) };
+    return {
+      weight: s.weight,
+      empty,
+      next: window + Math.min(MAX_BACKOFF, 2 ** empty),
+      ok: window,
+    };
   }
-  return { weight: rows > 0 ? rows : s.weight, empty: 0, next: window + 1 };
+  return { weight: rows > 0 ? rows : s.weight, empty: 0, next: window + 1, ok: window };
+}
+
+/** A line's state after TfL did not answer for it in `window`: try again next window. */
+export function afterFailure(s: LineState, window: number): LineState {
+  return { ...s, next: window + 1 };
+}
+
+/**
+ * Whether a line that failed in `window` keeps its trains as they are (it
+ * answered the window before), rather than updating them with no trips: a
+ * failed fetch is no evidence that a train left (§4.4, rate limits).
+ */
+export function coasts(s: LineState, window: number): boolean {
+  return s.ok >= window - 1;
 }
 
 /**

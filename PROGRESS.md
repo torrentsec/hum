@@ -6,10 +6,11 @@ Hand-off file between sessions. Update it at the end of every phase and before a
 
 **Cloudflare-only experiment (SPEC §4.4, 2026-12-20, branch `claude/bold-thompson-ve5z90`)**:
 the Durable Object polls TfL itself in 10 ms slices, so the live map needs no home server.
-Running on Worker Preview `cf-poll` (`POLL` on): 160–260 trains, no CPU kill, but TfL answers
-HTTP 429 to about half the calls without a key (Cloudflare's addresses are shared). Waiting on
-Daniel to put his TfL key on the Previews Base as `TFL_APP_KEY`; then recreate `cf-poll`,
-check, publish a Pages preview against it and take the screenshot. Production unchanged.
+Running on Worker Preview `cf-poll` (`POLL` on) with Daniel's TfL key (`TFL_APP_KEY` on the
+Previews Base, 2026-12-20): every line answers, 0 retries, ≈ 360 trains, ≈ 5,100 predictions a
+window; web preview `https://cf-poll.hum-673.pages.dev` shows them (screenshot checked). CPU per
+alarm p50 4 ms, p90 7 ms, but 4 of 76 slices took 13–22 ms (not killed): tune before production.
+Production unchanged.
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -110,8 +111,9 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 ## Next step
 
-0. **Cloudflare-only** (SPEC §4.4): once `TFL_APP_KEY` is on the Previews Base, recreate the
-   Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
+0. **Cloudflare-only** (SPEC §4.4): find which slices overrun 10 ms (log lines and estimate
+   per alarm, join with observability `cpuTimeMs`) and fix the estimates or the ceiling. To
+   restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
    base secrets reach new Previews only, and an updated Preview's busy DO kept running the old
    code), watch `/health` (`poll.window`: errors, hits, coasted; Workers observability for
    CPU per alarm), publish `node tools/publish-web.mjs cf-poll`, screenshot. Then Daniel decides

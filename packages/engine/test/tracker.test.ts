@@ -118,6 +118,12 @@ describe('tracker', () => {
       [st(net, 'D'), 240],
     ]);
     expect(r.arrivals.every((x) => x.train === a.id)).toBe(true);
+    // Each names the segment it completed (for gap heat, SPEC §5.8).
+    expect(r.arrivals.map((x) => x.seg)).toEqual([
+      seg('l', 'A', 'B'),
+      seg('l', 'B', 'C'),
+      seg('l', 'C', 'D'),
+    ]);
   });
 
   it('keeps the id when a branch guess is corrected', () => {
@@ -160,6 +166,7 @@ describe('tracker', () => {
       expect(only(b)).toMatchObject({ id: a.id, seg: seg('j', 'Q', 'R'), fraction: 1, eta: -1 });
       expect(flagsOf(only(b))).toBe(FLAG_DWELL);
       expect(b.arrivals.map((x) => [x.station, (x.at - T0) / 1000])).toEqual([[st(net, 'R'), 30]]);
+      expect(b.arrivals[0]?.seg).toBe(seg('j', 'Q', 'R'));
       expect(only(poll(tr, 600, [])).id).toBe(a.id);
 
       // A journey already under way from R towards Q does not take its place.
@@ -306,6 +313,12 @@ describe('tracker on 8 recorded polls (tube + DLR, 30 s apart)', () => {
   it('records arrivals and settles branch guesses', () => {
     const arrivals = results.reduce((n, x) => n + x.r.arrivals.length, 0);
     expect(arrivals).toBeGreaterThan(100);
+    // Every arrival's segment ends at its station, on its train's line.
+    for (const { r } of results)
+      for (const a of r.arrivals) {
+        expect(real.segments[a.seg]?.to).toBe(a.station);
+        expect(real.segments[a.seg]?.line).toBe(a.line);
+      }
     const unsure = (i: number) =>
       results[i]?.r.trains.filter((t) => (flagsOf(t) & FLAG_UNCERTAIN) !== 0).length ?? 0;
     expect(unsure(7)).toBeLessThanOrEqual(unsure(0));

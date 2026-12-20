@@ -54,6 +54,8 @@ export interface Arrival {
   train: number;
   line: number;
   station: number;
+  /** The segment the train just completed: it ends at `station`. */
+  seg: number;
   /** Epoch ms, interpolated when the train passed it between polls. */
   at: number;
 }
@@ -467,6 +469,8 @@ export class Tracker {
         train: train.id,
         line: train.line,
         station: s.from,
+        // The path starts after the train's own segment, so each step completes the one before.
+        seg: i === 0 ? train.seg : (path[i - 1] ?? train.seg),
         at: Math.round(t0 + (t1 - t0) * share),
       });
       done += runs[i] ?? 0;
@@ -498,6 +502,7 @@ export class Tracker {
         train: train.id,
         line: train.line,
         station: to,
+        seg: train.seg,
         at: Math.min(Math.max(train.arrive ?? now, since), now),
       });
       train.fraction = 1;

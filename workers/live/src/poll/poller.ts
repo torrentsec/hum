@@ -151,6 +151,11 @@ export interface PollHealth {
   backedOff: string[];
   /** Segments glowing at the last merge, per level 1–3 (§5.8); null without headways. */
   heat: [number, number, number] | null;
+  /**
+   * Arrivals the tracker recorded per line since `since` (this poller's start):
+   * against the timetable's trains, how much of each line heat can see.
+   */
+  arrivals: { since: number; byLine: Record<string, number> };
 }
 
 /**
@@ -226,6 +231,7 @@ export class Poller {
   /** Long gaps (§5.8); null when the headways are not for this network. */
   private readonly heat: GapHeat | null;
   private heated: [number, number, number] | null = null;
+  private readonly arrivedByLine = new Map<number, number>();
   /** The last step run, for the log. */
   lastStep: StepLog | null = null;
 
@@ -353,6 +359,12 @@ export class Poller {
         .filter(([, s]) => s.empty > 0)
         .map(([l]) => this.net.lines[l]?.id ?? ''),
       heat: this.heated,
+      arrivals: {
+        since: this.boot,
+        byLine: Object.fromEntries(
+          [...this.arrivedByLine].map(([l, n]) => [this.net.lines[l]?.id ?? String(l), n]),
+        ),
+      },
     };
   }
 
@@ -588,6 +600,8 @@ export class Poller {
       for (const line of scope) this.heat.answered(line, receivedAt);
       this.heat.arrived(r.arrivals);
     }
+    for (const a of r.arrivals)
+      this.arrivedByLine.set(a.line, (this.arrivedByLine.get(a.line) ?? 0) + 1);
     const trains = new Map<number, number>();
     for (const t of r.trains)
       if (scope.has(t.line)) trains.set(t.line, (trains.get(t.line) ?? 0) + 1);

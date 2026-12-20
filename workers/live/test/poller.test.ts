@@ -417,6 +417,9 @@ describe('gap heat', () => {
     expect(new Set(heat.map(([s]) => lineOf(s)))).toEqual(new Set(['northern', 'district']));
     const [l1, l2, l3] = last.health.heat ?? [0, 0, 0];
     expect(l1 + l2 + l3).toBe(heat.length);
+    // The arrivals it counted, per line, for checking against the timetable.
+    expect(last.health.arrivals.since).toBe(start);
+    expect(last.health.arrivals.byLine['northern']).toBeGreaterThan(20);
     // Heat only grows while nothing arrives.
     expect(heatOf(merged[3]?.snap ?? '').length).toBeLessThanOrEqual(heat.length);
   });

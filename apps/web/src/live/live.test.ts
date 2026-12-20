@@ -2,7 +2,7 @@ import type { Delta, Snapshot, TrainTuple } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
 import { describe, expect, it } from 'vitest';
 import { backoff, liveBase, readFrame, socketUrl } from './feed.ts';
-import { dotScale } from './live-layer.ts';
+import { dotScale, paintDots } from './live-layer.ts';
 import { Tracks } from './tracks.ts';
 import { FADE_IN_MS, FADE_OUT_MS, makeFrame, targetF, TrainStore } from './trains.ts';
 
@@ -188,11 +188,34 @@ describe('TrainStore', () => {
     expect(store.size).toBe(1);
   });
 
-  it('dims stale and uncertain trains', () => {
+  it('dims stale, scheduled and uncertain trains', () => {
     const store = new TrainStore(new Tracks(network()));
-    store.reset(snap(0, [tuple(1, 0, 0, -1, 4), tuple(2, 1, 0, -1, 2)]), 0);
+    store.reset(
+      snap(0, [tuple(1, 0, 0, -1, 4), tuple(2, 1, 0, -1, 2), tuple(3, 2, 0, -1, 16 | 2)]),
+      0,
+    );
     const frame = run(store, 0, FADE_IN_MS + 100);
-    expect([...frame.alpha.slice(0, 2)].map((a) => Math.round(a * 100))).toEqual([35, 60]);
+    expect([...frame.alpha.slice(0, 3)].map((a) => Math.round(a * 100))).toEqual([35, 60, 55]);
+  });
+
+  it('draws a second store after the first, keeping the first one’s dots (trams)', () => {
+    const tracks = new Tracks(network());
+    const live = new TrainStore(tracks);
+    const trams = new TrainStore(tracks);
+    live.reset(snap(0, [tuple(1, 0, 0, -1), tuple(2, 1, 0, -1)]), 0);
+    trams.replace([tuple(1, 2, 500, -1, 16), tuple(9, 0, 0, -1, 16)], 0, 0);
+    // A frame too small for both: it grows and keeps the live dots.
+    let frame = live.frame(0, 0, makeFrame(1));
+    expect(frame.count).toBe(2);
+    const first = [...frame.positions.slice(0, 4)];
+    frame = trams.frame(0, 0, frame, frame.count);
+    expect(frame.count).toBe(4);
+    expect([...frame.positions.slice(0, 4)]).toEqual(first);
+    // The same id in both stores is two dots: the stores never touch.
+    expect(frame.positions[4]).toBeCloseTo(0.018 + 0.0045, 6);
+    // A live snapshot does not remove the trams.
+    live.reset(snap(30_000, []), 30_000);
+    expect(trams.size).toBe(2);
   });
 
   it('snaps to the target after a long gap (a hidden tab)', () => {
@@ -242,5 +265,41 @@ describe('feed', () => {
     expect(dotScale(8)).toBe(0.7);
     expect(dotScale(12)).toBeCloseTo(1.06);
     expect(dotScale(18)).toBe(1.6);
+  });
+});
+
+describe('paintDots', () => {
+  const frame = makeFrame(4);
+  frame.count = 3;
+  frame.lines.set([0, 1, 1]);
+  frame.alpha.set([1, 1, 0.5]);
+  const palette = [
+    [255, 0, 0],
+    [0, 0, 255],
+  ] as const;
+  const alphas = (bytes: Uint8Array) => [bytes[3], bytes[7], bytes[11]];
+
+  it('colours each dot by its line, the halo fainter', () => {
+    const core = new Uint8Array(16);
+    const halo = new Uint8Array(16);
+    paintDots(frame, { palette, live: 3, paused: false }, core, halo);
+    expect([...core.subarray(0, 8)]).toEqual([255, 0, 0, 255, 0, 0, 255, 255]);
+    expect(alphas(core)).toEqual([255, 255, 128]);
+    expect(alphas(halo)).toEqual([70, 70, 35]);
+  });
+
+  it('dims only the live dots when the feed is paused', () => {
+    const core = new Uint8Array(16);
+    paintDots(frame, { palette, live: 2, paused: true }, core, new Uint8Array(16));
+    expect(alphas(core)).toEqual([128, 128, 128]);
+  });
+
+  it('leaves out the dots of hidden lines', () => {
+    const core = new Uint8Array(16);
+    const halo = new Uint8Array(16);
+    const shown = Uint8Array.of(1, 0);
+    paintDots(frame, { palette, live: 3, paused: false, shown }, core, halo);
+    expect(alphas(core)).toEqual([255, 0, 0]);
+    expect(alphas(halo)).toEqual([70, 0, 0]);
   });
 });

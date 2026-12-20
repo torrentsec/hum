@@ -13,6 +13,30 @@ const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...nu
   ...stops,
 ];
 
+/** Line opacities, shown and hidden by the line filter (SPEC §11): a hidden line stays as a faint trace. */
+const OPACITY = {
+  'line-glow': { shown: 0.3, hidden: 0 },
+  'line-core': { shown: 0.95, hidden: 0.12 },
+} as const;
+
+/** A paint value for a layer's opacity: one number when no line is hidden. */
+export function lineOpacity(
+  layer: keyof typeof OPACITY,
+  hidden: readonly string[],
+): number | ['case', ['in', ['get', 'id'], ['literal', string[]]], number, number] {
+  const { shown, hidden: faded } = OPACITY[layer];
+  if (hidden.length === 0) return shown;
+  return ['case', ['in', ['get', 'id'], ['literal', [...hidden]]], faded, shown];
+}
+
+/** Fades the hidden lines' track; their trains are left out by the live layer. */
+export function setHiddenLines(map: MapLibreMap, hidden: readonly string[]): void {
+  for (const layer of ['line-glow', 'line-core'] as const) {
+    if (map.getLayer(layer))
+      map.setPaintProperty(layer, 'line-opacity', lineOpacity(layer, hidden));
+  }
+}
+
 export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
   map.addSource('hum-lines', { type: 'geojson', data: linesGeoJson(net) });
   map.addSource('hum-stations', { type: 'geojson', data: stationsGeoJson(net) });
@@ -31,7 +55,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
       'line-color': ['get', 'glow'],
       'line-width': zoomed(9, 5, 12, 9, 15, 18),
       'line-blur': zoomed(9, 4, 12, 7, 15, 14),
-      'line-opacity': 0.3,
+      'line-opacity': OPACITY['line-glow'].shown,
     },
   });
   map.addLayer({
@@ -42,7 +66,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
     paint: {
       'line-color': ['get', 'colour'],
       'line-width': zoomed(9, 1.1, 12, 2, 15, 4),
-      'line-opacity': 0.95,
+      'line-opacity': OPACITY['line-core'].shown,
     },
   });
   map.addLayer({

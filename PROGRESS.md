@@ -11,8 +11,11 @@ Previews Base, 2026-12-20): every line answers, 0 retries, ≈ 360 trains, ≈ 5
 window; web preview `https://cf-poll.hum-673.pages.dev` shows them (screenshot checked). PR #9
 merged 07:46. After it: a step log per alarm, costs fitted on Cloudflare's own CPU times (tube
 8.6 µs a prediction, ≈ 1.4× this container), ceiling 4 ms, and a line killed for CPU sits out its
-window so the loop cannot die. CPU p50 3 ms, p90 6 ms, p99 15 ms; 2 % of alarms over 10 ms (the
-Northern line alone, GC spikes), none killed. Production unchanged.
+window so the loop cannot die. PR #10 merged 09:06. Then **heavy lines run in parts** (fetch,
+parse and normalise | trips and update, over consecutive alarms; three parts above twice the
+ceiling): CPU p50 3 ms, p90 5 ms, p99 7 ms (was 15), 0.5 % of alarms over 10 ms (was 2 %), none
+killed, ≈ 21 alarms a window (Preview `cf-poll` recreated 09:30, ≈ 500 trains). Production
+unchanged.
 
 **Phase 2.3 is done and merged (PR #6, 2026-12-20)**: live trains end to end; previews `phase-2` (Worker and Pages) await `INGEST_TOKEN`. **Production is live** since 2026-12-20 06:10 UTC, from fd09d03: `https://hum-673.pages.dev` (map, lines, credits; checked with a screenshot) and the Worker `hum-live` (`/health` 200, no push yet). Trains appear once Daniel sets the production `INGEST_TOKEN` and the OptiPlex pushes to it (Needs Daniel). **Phase 7 design is written and reviewed** (docs/MODELS.md) and the **simulator skeleton** is built (`services/sim`); models wait for Daniel's go. Phase 1 (`network.v1.json`: 20 lines, 509 stations, 621
 station pairs, 620 of them on OpenStreetMap track; the static dark map) was approved and merged
@@ -57,8 +60,14 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
         sockets; the web app draws deck.gl dots that glide, never go backwards and fade in and
         out. Verified end to end locally against live TfL (hello 484 trains, delta 294).
         Previews deployed: Worker `phase-2` and Pages branch `phase-2`. Left for later in
-        Phase 2: engine rows in the log (`tt`), tram timetable dots (Q6), DO CPU from the
-        dashboard metrics once real traffic exists.
+        Phase 2: engine rows in the log (`tt`), DO CPU from the dashboard metrics once real
+        traffic exists.
+  - [x] Trams from the timetable (Q6, SPEC §5.6), 2026-12-20: the live feed still had no tram
+        predictions (Sunday 09:32). `fetch:tram` + `build:tram` → `trams.v1.json` (15 routes,
+        677 weekday departures, 14 KB; trams passing Church Street dropped as duplicates);
+        `scheduledTrams()` in the engine; the client places them every 10 s, dimmer, in a
+        store of their own. 25 trams at 08:00 on a weekday, 17 on a Sunday at 10:00.
+        Screenshot checked on `cf-poll.hum-673.pages.dev` (Croydon).
   - [ ] 2.4 SignalR spike (A1, 1 h time box, local Node client; SPEC §15 C11). Not blocking.
   - Checkpoint: preview URL.
 - [ ] **Phase 2b – Replay and first algorithms** (needs ≈ 3 normal days of logs; RESEARCH.md):
@@ -73,6 +82,18 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 - [ ] **Phase 4 – Enhancements**: heat layer, station sheet, line filter, About + attributions,
       PWA, share URLs; overlays (SPEC §13): B1 typical loading, B2 live busyness, B3 step-free
       view, B4 Darwin loading, B5 temperatures; 3.4 BOCPD (off by default), 3.6 crowding nowcast.
+  - [x] Line filter, share link, About (SPEC §11), 2026-12-20: "Lines" and "About" buttons top
+        left. Lines is a non-modal `<dialog popover>`: a checkbox per line (colour stroke, plain
+        name, a thin rule between modes, no mode names), Show all / Hide all; a hidden line's
+        track fades to 12 %, its trains (trams too) get alpha 0. `lines=` in the hash next to
+        `map=` (absent all, empty none, unknown ids ignored). About is a modal `<dialog
+closedby="any">` opened by `command="show-modal"`: what the dots are, trams from the
+        timetable, the independent notice, the §9 credits. Popover and Invoker Commands
+        polyfills load only where missing (separate 4 KB and 2 KB gzipped chunks); `closedby`
+        fallback for Safari. Checked in Chromium on `cf-poll.hum-673.pages.dev` (1280×800 and
+        390×844): panel, URL round trip, Esc, light dismiss, focus on Close; screenshot sent.
+  - [ ] Next in Phase 4: PWA manifest and icon, station sheet, heat layer, overlays B5, B1, B2,
+        B3 (B3 needs NR lift credentials for its NR half; B4 needs Darwin).
 - [ ] **Phase 5 – Polish**: TD berths, perf pass, Lighthouse ≥ 90, accessibility audit (incl. the
       step-free view), error/empty states, overnight mode, production deploy.
 - [ ] **Phase 6 – Rail journey planner** (docs/ROUTING.md, SPEC §16). **Do not start until Phase 5
@@ -113,9 +134,10 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
 
 ## Next step
 
-0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: k slices,
-   kills, `poll.window` errors). If kills appear on the Northern line, split a heavy line over
-   two alarms (parse + normalise, then trips + update). To restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
+0. **Cloudflare-only** (SPEC §4.4): watch the Preview a few days (weekday peaks: alarms a
+   window, kills, `poll.window` errors and `split`). Heavy lines already run in parts; if the
+   Elizabeth line's first part (its 1.2 MB parse) gets killed at a peak, nothing more can be
+   split there: it sits out that window. To restart it: recreate the Preview (`wrangler preview delete --name cf-poll -y`, then `wrangler preview --name cf-poll`:
    base secrets reach new Previews only, and an updated Preview's busy DO kept running the old
    code), watch `/health` (`poll.window`: errors, hits, coasted; Workers observability for
    CPU per alarm), publish `node tools/publish-web.mjs cf-poll`, screenshot. Then Daniel decides
@@ -125,7 +147,7 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
    OptiPlex (README steps) if not yet running.
 2. Phase 2 checkpoint: Daniel sets `INGEST_TOKEN` on the `phase-2` Worker Preview (and in
    `services/ingest/.env` with `INGEST_URL`), then the Pages preview shows live trains
-   (deploy skill, "Worker secrets"). Then tram timetable dots and engine rows in the log.
+   (deploy skill, "Worker secrets"). Then engine rows in the log (trams are done).
    Phase 2.1 as soon as the R2 bucket and token exist: the upload queue, so the logger's files
    reach R2.
 3. Phase 7 checkpoint: Daniel reads docs/MODELS.md (§6 review log, §7 supported vs
@@ -298,10 +320,24 @@ logs; the Worker + DO only store and fan out. Start the logger before Monday 21 
   reset): retrying it unchanged would fail until the platform dropped the alarm, ending the loop.
 - 2026-12-20 Updating a Preview did not restart its busy DO (old code kept running): recreate
   the Preview (delete + create) to roll out a change.
+- 2026-12-20 **Trams are placed in the browser** from a build-time timetable, not by the DO: no
+  server CPU or requests, and they show whatever the live feed does. Holiday timetables are not
+  in the API, so only Christmas Day (no service) is special-cased.
+- 2026-12-20 **A line heavier than the ceiling runs in parts** over consecutive alarms (fetch,
+  parse, normalise | trips | update), split by its estimate, not by the adaptive budget (that
+  would split every line after each boot): one line alone took 11–21 ms; in parts p99 is 7 ms.
+  Costs ≈ 6 more alarms a window (≈ 62k DO requests a day of the free 100k).
 - 2026-12-20 **TfL 429 from Cloudflare** without a key: one request per line at its plain URL
   (cache hits), 2 retries inside the invocation, and a line that answered last window keeps its
   trains for one failed window. Helped (210 → 255 trains) but half the lines still fail, so
   the key is needed: with it TfL counts our calls alone (500/min; we make ≈ 40).
+- 2026-12-20 **Map buttons top left**, not bottom left: the credits span the whole bottom edge
+  on wide screens and open over it on phones; below 56rem the status line moves under them.
+- 2026-12-20 **Native dialogs and popovers, polyfilled only where missing** (modern-web-guidance:
+  `dialog`, `declarative-dialog-popover-control`, `light-dismiss-a-dialog`): no UI framework,
+  ≈ 3 KB more in the main bundle; the polyfills are separate chunks old browsers fetch alone.
+- 2026-12-20 Hidden lines keep a 12 % trace and their stations: the map keeps its shape, and
+  a shared link with a few lines still reads as London.
 
 ## Open questions
 

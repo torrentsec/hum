@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Build-time scripts that produce the network file under apps/web/public/geo (docs/SPEC.md \u00a76).",
+  "description": "Build-time scripts that produce the network file under apps/web/public/geo (docs/SPEC.md §6).",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -11,6 +11,8 @@
     "fetch:tfl": "node scripts/fetch-tfl.ts",
     "fetch:osm": "node scripts/fetch-osm.ts",
     "build:tfl": "node scripts/build-tfl.ts",
+    "fetch:tram": "node scripts/fetch-tram.ts",
+    "build:tram": "node scripts/build-tram.ts",
     "check:locations": "node scripts/check-locations.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"

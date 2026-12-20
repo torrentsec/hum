@@ -11,8 +11,9 @@ import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-g
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { liveBase } from './live/feed.ts';
 import { startLive } from './live/live-layer.ts';
-import { addNetworkLayers } from './map-layers.ts';
+import { addNetworkLayers, setHiddenLines } from './map-layers.ts';
 import { baseStyle } from './style.ts';
+import { lightDismiss, polyfill, startLineFilter } from './ui/controls.ts';
 
 type Bounds = [[number, number], [number, number]];
 
@@ -57,6 +58,9 @@ async function loadNetwork(): Promise<NetworkFile> {
 }
 
 setWorkerUrl(workerUrl);
+polyfill();
+const about = document.getElementById('about');
+if (about instanceof HTMLDialogElement) lightDismiss(about);
 
 // Fetch the network while the map starts; a failure is handled at once, as it may
 // come before the style is ready.
@@ -98,9 +102,14 @@ function start(): void {
         if (!net) return;
         addNetworkLayers(map, net);
         document.documentElement.dataset['network'] = net.hash;
+        const shown = startLineFilter(net, (hidden) => {
+          setHiddenLines(map, hidden);
+        });
         startLive(map, net, {
           base: liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin),
           status: showStatus,
+          tramsUrl: `${import.meta.env.BASE_URL}geo/trams.v1.json`,
+          shown,
         });
       })
       .catch(failed);

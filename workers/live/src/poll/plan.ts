@@ -51,6 +51,16 @@ export function shrink(b: Budget): Budget {
 }
 
 /**
+ * How many alarms a line runs in, from its estimate as a slice of its own (µs):
+ * one up to the ceiling; above it two (fetch, parse and normalise | trips and
+ * update), and three above twice the ceiling (fetch… | trips | update).
+ */
+export function parts(estimate: number): 1 | 2 | 3 {
+  if (estimate <= CEILING) return 1;
+  return estimate <= 2 * CEILING ? 2 : 3;
+}
+
+/**
  * At most this many lines a slice: each is a request, retried up to twice, and
  * an invocation may make 50 subrequests.
  */

@@ -394,9 +394,11 @@ describe('gap heat', () => {
   // one, so no train arrives anywhere: gaps grow on every line that answers.
   const start = W0 * WINDOW_MS + 1_000;
 
+  // Four minutes of real trains is too little evidence for the segment guard
+  // (§5.8): these tests turn it off to see the gaps, the last one keeps it.
   it('counts gaps from the first answer, then glows where no train has come for too long', async () => {
     expect(hw).not.toBeNull();
-    const p = Poller.create(net, start, null, hw);
+    const p = Poller.create(net, start, null, hw, false);
     const live = await run(p, tfl([]), start, 8);
     // Four minutes of real trains on a Saturday afternoon: no gap is long enough yet.
     for (const m of live.merged) {
@@ -430,12 +432,30 @@ describe('gap heat', () => {
   });
 
   it('never glows on a line TfL did not answer for: its trains are not evidence', async () => {
-    const p = Poller.create(net, start, null, hw);
+    const p = Poller.create(net, start, null, hw, false);
     const live = await run(p, tfl([]), start, 8);
     const { merged } = await run(p, tfl([], new Set(['northern'])), live.end, 8);
     const heat = merged.flatMap((m) => heatOf(m.snap));
     expect(heat.length).toBeGreaterThan(0);
     expect(heat.filter(([s]) => lineOf(s) === 'northern')).toEqual([]);
+  });
+
+  it('holds back segments it has seen too little of, and names them in the health', async () => {
+    const p = Poller.create(net, start, null, hw);
+    const live = await run(p, tfl([]), start, 8);
+    const { merged } = await run(p, tfl([]), live.end, 40);
+    const last = merged[39];
+    if (!last) throw new Error('no merge');
+    // 24 minutes in, four of them live: segments with 12 trains an hour or more
+    // have their 4 planned but saw under 40 % of them. Blind, not gaps.
+    expect(last.health.blind.length).toBeGreaterThan(5);
+    expect(last.health.blind.every((b) => /^[a-z-]+ .+>.+$/.test(b))).toBe(true);
+    const blind = new Set(last.health.blind);
+    for (const [s] of heatOf(last.snap)) {
+      const seg = net.segments[s];
+      const name = (st: number) => net.stations[st]?.name ?? '';
+      expect(blind.has(`${lineOf(s)} ${name(seg?.from ?? -1)}>${name(seg?.to ?? -1)}`)).toBe(false);
+    }
   });
 
   it('sends no heat without headways for this network', async () => {

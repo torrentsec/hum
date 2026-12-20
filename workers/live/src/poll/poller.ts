@@ -156,6 +156,8 @@ export interface PollHealth {
    * against the timetable's trains, how much of each line heat can see.
    */
   arrivals: { since: number; byLine: Record<string, number>; cover: Record<string, number> };
+  /** Segments held back from heat because the feed is not seen to cover them (§5.8, segment guard). */
+  blind: string[];
 }
 
 /**
@@ -243,12 +245,13 @@ export class Poller {
     tracker: Tracker,
     budget: Budget,
     hw: Headways | null,
+    guard: boolean,
   ) {
     this.net = net;
     this.boot = boot;
     this.tracker = tracker;
     this.budget = budget;
-    this.heat = hw ? new GapHeat(net, hw) : null;
+    this.heat = hw ? new GapHeat(net, hw, guard) : null;
     net.lines.forEach((l, i) => {
       if (MODES.has(l.mode))
         this.lines.set(i, { weight: PRIOR[l.id] ?? DEFAULT_WEIGHT, empty: 0, next: 0, ok: -1 });
@@ -265,6 +268,8 @@ export class Poller {
     now: number,
     saved: unknown = null,
     hw: Headways | null = null,
+    /** The segment guard (§5.8); tests turn it off to look at plain gaps. */
+    guard = true,
   ): Poller {
     const c = saved as Partial<Checkpoint> | null;
     const fresh =
@@ -274,13 +279,13 @@ export class Poller {
       typeof c.at === 'number' &&
       now - c.at < MAX_CHECKPOINT_AGE_MS &&
       now >= c.at;
-    if (!fresh) return new Poller(net, now, new Tracker(net), initialBudget(), hw);
+    if (!fresh) return new Poller(net, now, new Tracker(net), initialBudget(), hw, guard);
     const b = c.budget;
     const budget =
       b && typeof b.ssthresh === 'number' && typeof b.failures === 'number'
         ? { ...initialBudget(), ssthresh: b.ssthresh, failures: b.failures }
         : initialBudget();
-    const p = new Poller(net, now, Tracker.restore(net, c.tracker), budget, hw);
+    const p = new Poller(net, now, Tracker.restore(net, c.tracker), budget, hw, guard);
     for (const e of Array.isArray(c.lines) ? c.lines : []) {
       const [line, s] = Array.isArray(e) ? e : [];
       const known = typeof line === 'number' ? p.lines.get(line) : undefined;
@@ -368,6 +373,12 @@ export class Poller {
         ),
         cover: this.cover,
       },
+      blind: (this.heat?.blind() ?? []).map((i) => {
+        const seg = this.net.segments[i];
+        if (!seg) return String(i);
+        const name = (st: number) => this.net.stations[st]?.name ?? String(st);
+        return `${this.net.lines[seg.line]?.id ?? ''} ${name(seg.from)}>${name(seg.to)}`;
+      }),
     };
   }
 

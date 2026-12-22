@@ -177,6 +177,14 @@ Worker), custom domains and project settings are set by the owner in the
 Cloudflare dashboard. The Worker polls TfL itself in production, so Previews do
 not (one poll loop per account); see `.claude/skills/deploy/SKILL.md`.
 
+## Licence
+
+The code is under the [MIT License](LICENSE). It does not cover the data files in
+`apps/web/public/geo/`: `network.v1.json` and `diagram.v1.json` are under the Open
+Database License 1.0, and the timetable files keep their source's terms
+([NOTICE.md](apps/web/public/geo/NOTICE.md)). The recorded feed samples used in tests
+are also the source's data.
+
 ## Data and credits
 
 - Powered by TfL Open Data.

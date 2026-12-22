@@ -883,6 +883,20 @@ geometry (polylines as flat `[lon,lat,…]` arrays). Budget: ≤ 300 KB gzipped 
 TfL + NR together. If exceeded, switch geometry to an encoded-polyline string.
 The client builds MapLibre GeoJSON from it at runtime (no second copy).
 
+### 6.6 The diagram
+
+`build:diagram` → `diagram.v1.json`: a schematic computed from `network.v1.json`
+only (`src/schematic.ts`, `src/diagram.ts`; seeded, so repeatable; about a minute).
+Stops of one complex are one point. Junctions (where tracks meet, end or change lines)
+sit on a grid, starting from their real places with distances from the centre squeezed
+logarithmically; the stations between two junctions are spaced evenly along one line with at most one
+45° bend. Simulated annealing over junction moves, bend choices and row/column slides
+minimises bends, lines turning at junctions, crossings and overlaps, uneven spacing,
+and drift from the real compass direction. Lines on the same track are drawn side by
+side, keeping sides from one chain to the next. The file has the network's indexes: a
+`[lon, lat]` per station, and a geometry per line and station pair. Rebuild it after `build:tfl`; a test
+fails when its network hash is old.
+
 ## 7. National Rail (Phase 3)
 
 ### 7.1 The NR side of services/ingest
@@ -1199,6 +1213,18 @@ dest, via, stops: [{ id, platform, eta }], ahead, behind }`, asked again every
       that still lists another train sooner. Null when none is listed.
     - A tram's card comes from the timetable (`tramJourney`), with no request, and
       says so. Not shown because not published: how full a train is, and lateness.
+  - **Diagram view** (Phase 4, Daniel, 2026-12-22): a "Diagram" / "Map" button
+    switches between the real map and Hum's own schematic (§6.6), with the same live
+    trains, gaps, filter, cards and search. It swaps the network's coordinates in
+    place (`ui/view.ts`), so everything drawn from them follows; the streets are
+    hidden, lines are bolder, dots paler, names start at zoom 10.2. The station nearest the
+    middle stays in the middle; an overview goes to the other view's overview. It is in
+    the address as `view=diagram`. The file (12 KB gzipped) loads on first use.
+    The operator's own diagram is **not** used, traced or imitated station for station: it is
+    copyright and needs a licence, and would suggest an official app (§9, branding).
+  - **Dark lines**: the Northern line keeps its official black and gets a light edge on
+    both sides (map, diagram and lists), as black alone vanished on the dark map
+    (Daniel, 2026-12-22).
   - **Search** (Phase 4, Daniel, 2026-12-22): a "Search" button (or "/") opens a
     popover with a station name box (a combobox: arrows, Enter, tap). It searches
     the station complexes, so Liverpool Street is one result, ignoring case,

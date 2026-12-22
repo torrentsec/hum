@@ -11,12 +11,15 @@ import { AttributionControl, Map as MapLibreMap, setWorkerUrl } from 'maplibre-g
 // ship the (self-contained) worker file as an asset and point MapLibre at it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { liveBase } from './live/feed.ts';
+import type { Heat } from './live/heat.ts';
 import { startLive, type LiveHandle } from './live/live-layer.ts';
-import { addNetworkLayers, setHeat, setHiddenLines, showHeat } from './map-layers.ts';
+import { addNetworkLayers, drawView, setHeat, setHiddenLines, showHeat } from './map-layers.ts';
 import { baseStyle } from './style.ts';
 import { lightDismiss, polyfill, startHeatToggle, startLineFilter } from './ui/controls.ts';
 import { startPicking } from './ui/pick.ts';
 import { startSearch } from './ui/search.ts';
+import { readView } from './ui/view.ts';
+import { DIAGRAM_ZOOM, startViewSwitch } from './ui/view-switch.ts';
 import { startStationSheet } from './ui/station.ts';
 import { startTrainCard } from './ui/train.ts';
 
@@ -116,6 +119,7 @@ function start(): void {
         const base = liveBase(import.meta.env.VITE_LIVE_URL, window.location.origin);
         let trams: TramTimetable | null = null;
         let live: LiveHandle | null = null;
+        let lastHeat: Heat = [];
         const sheet = startStationSheet(map, net, {
           base,
           trams: () => trams,
@@ -133,7 +137,7 @@ function start(): void {
         startPicking(map, { live: () => live, sheet, card });
         startSearch(net, (i, zoom) => {
           card.close();
-          sheet.open(i, zoom);
+          sheet.open(i, readView(window.location.hash) === 'diagram' ? DIAGRAM_ZOOM : zoom);
         });
         live = startLive(map, net, {
           base,
@@ -141,6 +145,7 @@ function start(): void {
           tramsUrl: `${import.meta.env.BASE_URL}geo/trams.v1.json`,
           shown,
           onHeat: (heat) => {
+            lastHeat = heat;
             setHeat(map, net, heat);
           },
           onTrams: (tt) => {
@@ -151,6 +156,16 @@ function start(): void {
           },
           onStation: (board) => {
             sheet.received(board);
+          },
+        });
+        startViewSwitch(map, net, {
+          url: `${import.meta.env.BASE_URL}geo/diagram.v1.json`,
+          status: showStatus,
+          fit: window.innerWidth < window.innerHeight ? INNER : LONDON,
+          onView: (view) => {
+            live.moved(view === 'diagram');
+            drawView(map, net, view);
+            setHeat(map, net, lastHeat);
           },
         });
       })

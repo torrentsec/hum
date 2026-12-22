@@ -176,6 +176,11 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         through `ui/pick.ts` (train or station, one sheet at a time). Checked against live
         data locally at 1280×800 and iPhone 13: Northern, DLR and tram cards, no console
         errors.
+  - [x] Diagram view and a visible Northern line (Daniel, 2026-12-22: "toggle between this
+        actual map and the standard tfl map"; SPEC §6.6, §11): the official diagram is
+        copyright and off limits under the branding rule, so Hum computes its own schematic
+        (`build:diagram`, annealing on a grid, 12 KB gzipped). Coordinates are swapped in
+        place, so trains, gaps, cards and search work on both. Northern: black with a light edge.
   - [ ] Next in Phase 4: overlays B5, B1, B3 (needs NR lift credentials for its NR half; B4
         needs Darwin); B2's halo layer on the map (snapshot `busy`); heat's EWMA of observed
         gaps (Phase 2b). Opening a station from the keyboard: done through Search.

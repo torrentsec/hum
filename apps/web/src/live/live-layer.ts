@@ -66,12 +66,16 @@ export interface LiveHandle {
   look: (ref: TrainRef) => TrainLook | null;
   /** Rings a dot (the open card's), or none. */
   select: (ref: TrainRef | null) => void;
+  /** The network's coordinates changed (map ↔ diagram). */
+  moved: (diagram: boolean) => void;
   /** The server's clock less ours, ms. */
   offset: () => number;
 }
 
 export interface Paint {
   palette: readonly (readonly [number, number, number])[];
+  /** The dots' own colours, when not the halo's: paler, to stand out on the diagram's bold lines. */
+  cores?: Paint['palette'] | undefined;
   /** Dots before this index are live; the rest are the timetable's trams. */
   live: number;
   /** The live feed is paused: its dots dim, the timetable's don't. */
@@ -90,9 +94,13 @@ export function paintDots(frame: Frame, p: Paint, colours: Uint8Array, halos: Ui
     const hidden = p.shown !== undefined && p.shown[line] === 0;
     const a = hidden ? 0 : (frame.alpha[i] ?? 0) * (p.paused && i < p.live ? 0.5 : 1);
     const j = 4 * i;
-    colours[j] = halos[j] = r;
-    colours[j + 1] = halos[j + 1] = g;
-    colours[j + 2] = halos[j + 2] = b;
+    const core = p.cores?.[line];
+    halos[j] = r;
+    halos[j + 1] = g;
+    halos[j + 2] = b;
+    colours[j] = core?.[0] ?? r;
+    colours[j + 1] = core?.[1] ?? g;
+    colours[j + 2] = core?.[2] ?? b;
     colours[j + 3] = Math.round(255 * a);
     halos[j + 3] = Math.round(70 * a);
   }
@@ -103,6 +111,8 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
   const tracks = new Tracks(net);
   const store = new TrainStore(tracks);
   const palette = net.lines.map((l) => rgb(glowColour(l.colour)));
+  const pale = palette.map((c) => c.map((v) => Math.round(v + (255 - v) * 0.75)) as typeof c);
+  let diagram = false;
   const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
   map.addControl(overlay);
 
@@ -222,7 +232,8 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     }
     // A paused feed dims the live dots; the timetable's trams don't depend on it.
     const paused = lastMessage > 0 && now - lastMessage > PAUSED_MS;
-    paintDots(frame, { palette, live, paused, shown: options.shown }, colours, haloColours);
+    const cores = diagram ? pale : undefined;
+    paintDots(frame, { palette, cores, live, paused, shown: options.shown }, colours, haloColours);
     const scale = dotScale(map.getZoom());
     const ring = ringAt();
     const data = (fill: Uint8Array) => ({
@@ -293,6 +304,10 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     look: (ref) => (ref.scheduled ? trams : store).look(ref.id),
     select: (ref) => {
       selected = ref;
+    },
+    moved: (to) => {
+      diagram = to;
+      tracks.moved();
     },
     offset: () => offset ?? 0,
   };

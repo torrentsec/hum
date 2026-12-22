@@ -1,6 +1,7 @@
 // Small pieces the station sheet, the train card and the search share.
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { edgeColour } from '../lines.ts';
 
 /** London time with seconds: "as of 16:05:30". */
 export const clock = new Intl.DateTimeFormat('en-GB', {
@@ -32,6 +33,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 export function bar(colour: string): HTMLSpanElement {
   const b = el('span', 'bar');
   b.style.setProperty('--line', colour);
+  const edge = edgeColour(colour);
+  if (edge) b.style.setProperty('--edge-line', edge);
   b.setAttribute('aria-hidden', 'true');
   return b;
 }

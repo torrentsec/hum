@@ -91,6 +91,17 @@ body {
   gap: 0.5rem;
 }
 
+/* The smallest phones: all four buttons still fit in a row. */
+@media (max-width: 24rem) {
+  .controls {
+    gap: 0.3rem;
+  }
+
+  .controls button {
+    padding-inline: 0.7rem;
+  }
+}
+
 @media (max-width: 56rem) {
   #status {
     top: calc(var(--top) + var(--button) + 0.5rem);
@@ -226,6 +237,8 @@ body {
   block-size: 4px;
   border-radius: 2px;
   background: var(--line);
+  /* A black line's stroke has a light edge, as on the map. */
+  box-shadow: 0 0 0 1px var(--edge-line, transparent);
 }
 
 /* Unticked: the stroke and name fade, as the line does on the map. */

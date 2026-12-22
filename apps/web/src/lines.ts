@@ -13,6 +13,8 @@ export interface LineProps {
   colour: string;
   /** Colour of the soft glow under the line: the line colour, or a neutral grey for near-black lines. */
   glow: string;
+  /** Its light edge, or '' (most lines have none). */
+  edge: string;
   /** Draw order: lower first. Tube on top. */
   order: number;
 }
@@ -48,10 +50,17 @@ export function luminance(hex: string): number {
 
 /** A black line (Northern) would vanish on the dark map: it keeps its colour and glows grey. */
 const DARK_LINE_GLOW = '#8a9099';
+/** …and is drawn with a light edge, so its own black shows. */
+const DARK_LINE_EDGE = '#c3cad2';
 
 /** The line's glow colour, also used for its train dots. */
 export function glowColour(colour: string): string {
   return luminance(colour) < 0.02 ? DARK_LINE_GLOW : colour;
+}
+
+/** The edge drawn round a line too dark to see on the map (Northern), or null. */
+export function edgeColour(colour: string): string | null {
+  return luminance(colour) < 0.02 ? DARK_LINE_EDGE : null;
 }
 
 /** A flat `[lon, lat, …]` geometry as GeoJSON positions. */
@@ -71,6 +80,7 @@ export function linesGeoJson(net: NetworkFile): FeatureCollection<MultiLineStrin
       mode: line.mode,
       colour: line.colour,
       glow: glowColour(line.colour),
+      edge: edgeColour(line.colour) ?? '',
       order: ORDER[line.mode],
     },
     geometry: {

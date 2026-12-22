@@ -48,6 +48,8 @@ export function startTrainCard(
   let ref: TrainRef | null = null;
   /** The last seen state, kept (as gone) once the dot has faded. */
   let look: TrainLook | null = null;
+  /** The line it was opened on. */
+  let line = -1;
   let journey: Journey | null = null;
   let failed = false;
   let drawn = '';
@@ -56,8 +58,7 @@ export function startTrainCard(
   const accept = (next: Journey | null): void => {
     failed = next === null;
     // Ids can start over after a server reset: another line's train is not this one.
-    if (next && (next.line === null || next.line === net.lines[look?.line ?? -1]?.id))
-      journey = next;
+    if (next && (next.line === null || next.line === net.lines[line]?.id)) journey = next;
     render();
   };
   const asker = new Asker<number>(
@@ -108,7 +109,7 @@ export function startTrainCard(
   const render = (): void => {
     if (!ref) return;
     const seen = options.live()?.look(ref) ?? null;
-    look = seen ?? (look && { ...look, gone: true });
+    look = seen?.line === line ? seen : look && { ...look, gone: true };
     if (!look) return;
     const tt = options.trams();
     const now = Date.now() + (ref.scheduled ? 0 : (options.live()?.offset() ?? 0));
@@ -155,12 +156,13 @@ export function startTrainCard(
     asker.stop();
     ref = next;
     look = seen;
+    line = seen.line;
     journey = null;
     failed = false;
     drawn = '';
     live.select(next);
-    const line = net.lines[seen.line];
-    lineEl.replaceChildren(...(line ? [bar(line.colour), el('span', '', line.name)] : []));
+    const on = net.lines[line];
+    lineEl.replaceChildren(...(on ? [bar(on.colour), el('span', '', on.name)] : []));
     title.textContent = '';
     render();
     if (!dialog.open) dialog.show();

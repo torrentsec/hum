@@ -22,14 +22,17 @@ export interface ViewSwitchOptions {
   onView: (view: View) => void;
 }
 
+/** Returns the view on screen. */
 export function startViewSwitch(
   map: MapLibreMap,
   net: NetworkFile,
   options: ViewSwitchOptions,
-): void {
+): () => View {
   const button = byId('view-button', HTMLButtonElement);
   const views = new Views(net);
   let diagram: DiagramFile | null = null;
+  /** The view last asked for: a later request overtakes one still loading. */
+  let wanted: View = 'map';
 
   const load = async (): Promise<DiagramFile | null> => {
     if (diagram) return diagram;
@@ -42,12 +45,26 @@ export function startViewSwitch(
     return diagram;
   };
 
+  const address = (view: View): void => {
+    const { pathname, search, hash } = window.location;
+    window.history.replaceState(
+      window.history.state,
+      '',
+      pathname + search + writeView(hash, view),
+    );
+  };
+
   const show = async (view: View, place: boolean): Promise<void> => {
-    if (view === views.view) return;
-    button.disabled = true;
+    if (view === wanted) return;
+    wanted = view;
+    button.ariaBusy = 'true';
     const next = view === 'diagram' ? await load() : null;
-    button.disabled = false;
+    if (wanted !== view) return;
+    button.ariaBusy = null;
+    if (view === views.view) return;
     if (view === 'diagram' && !next) {
+      wanted = 'map';
+      address('map');
       options.status('The diagram could not be loaded. Try again in a moment.');
       return;
     }
@@ -71,16 +88,11 @@ export function startViewSwitch(
           zoom: view === 'diagram' ? Math.max(zoom - CLOSER, OVERVIEW.diagram) : zoom + CLOSER,
         });
     }
-    const { pathname, search, hash } = window.location;
-    window.history.replaceState(
-      window.history.state,
-      '',
-      pathname + search + writeView(hash, view),
-    );
+    address(view);
   };
 
   button.addEventListener('click', () => {
-    void show(views.view === 'map' ? 'diagram' : 'map', true);
+    void show(wanted === 'map' ? 'diagram' : 'map', true);
   });
   window.addEventListener('hashchange', () => {
     void show(readView(window.location.hash), false);
@@ -89,6 +101,7 @@ export function startViewSwitch(
   // A shared link opens on its own place; without one, the whole diagram.
   if (readView(window.location.hash) === 'diagram')
     void show('diagram', !/[#&]map=/.test(FIRST_HASH));
+  return () => views.view;
 }
 
 /** On a portrait screen the whole width would be a thin strip: the middle of it instead. */

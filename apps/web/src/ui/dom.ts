@@ -73,7 +73,7 @@ export function reveal(
   const side = box.left > mapBox.left + 8; // a panel at the side: nothing covered
   const offset: [number, number] = side ? [0, 0] : [0, -(mapBox.height - top) / 2];
   if (zoom !== undefined) {
-    map.flyTo({ center, zoom, offset, maxDuration: 1_500 });
+    map.flyTo({ center, zoom, offset, duration: 1_500 });
     return;
   }
   if (side || map.project(center).y < top - 24) return;

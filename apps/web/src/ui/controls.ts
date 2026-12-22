@@ -2,8 +2,8 @@
 // `<dialog popover>`, and the About dialog, modal. Their markup is in index.html;
 // this fills the line list and keeps the filter, the map and the URL in step.
 
+import { bar } from './dom.ts';
 import type { NetworkFile } from '@hum/geo';
-import { glowColour } from '../lines.ts';
 import { countText, groupRuns, maskOf, readShown, writeShown } from './filter.ts';
 
 /** Loads the Popover and Invoker Commands polyfills, each only where the browser lacks it. */
@@ -87,11 +87,8 @@ export function startLineFilter(
       input.type = 'checkbox';
       input.name = 'line';
       input.value = line.id;
-      const bar = document.createElement('span');
-      bar.className = 'bar';
-      bar.style.setProperty('--line', glowColour(line.colour));
       const label = document.createElement('label');
-      label.append(input, bar, line.name);
+      label.append(input, bar(line.colour), line.name);
       const li = document.createElement('li');
       li.append(label);
       ul.append(li);

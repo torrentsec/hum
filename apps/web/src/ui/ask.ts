@@ -3,12 +3,15 @@
 
 /** No answer on the socket this soon: ask over HTTP instead. */
 const SOCKET_WAIT_MS = 5_000;
+/** The server ignores questions closer together than a second: a quick second tap waits. */
+const SPACING_MS = 1_100;
 
 export class Asker<Id> {
   private readonly send: (id: Id) => boolean;
   private readonly url: (id: Id) => string;
   private readonly answer: (body: unknown, id: Id) => void;
   private askedAt = 0;
+  private sentAt = 0;
   private waiting: ReturnType<typeof setTimeout> | undefined;
   private abort: AbortController | null = null;
 
@@ -26,6 +29,16 @@ export class Asker<Id> {
   ask(id: Id): void {
     this.settle();
     this.askedAt = Date.now();
+    const early = this.sentAt + SPACING_MS - Date.now();
+    if (early > 0)
+      this.waiting = setTimeout(() => {
+        this.go(id);
+      }, early);
+    else this.go(id);
+  }
+
+  private go(id: Id): void {
+    this.sentAt = Date.now();
     if (this.send(id)) this.waiting = setTimeout(() => void this.fetch(id), SOCKET_WAIT_MS);
     else void this.fetch(id);
   }

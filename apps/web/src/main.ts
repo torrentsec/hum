@@ -18,7 +18,7 @@ import { baseStyle } from './style.ts';
 import { lightDismiss, polyfill, startHeatToggle, startLineFilter } from './ui/controls.ts';
 import { startPicking } from './ui/pick.ts';
 import { startSearch } from './ui/search.ts';
-import { readView } from './ui/view.ts';
+import type { View } from './ui/view.ts';
 import { DIAGRAM_ZOOM, startViewSwitch } from './ui/view-switch.ts';
 import { startStationSheet } from './ui/station.ts';
 import { startTrainCard } from './ui/train.ts';
@@ -45,9 +45,18 @@ const ATTRIBUTION = [
 ];
 
 /** The status line is a live region that is always present, so its new text is announced. */
+let noticeUntil = 0;
+
 function showStatus(text: string): void {
   const el = document.getElementById('status');
-  if (el) el.textContent = text;
+  if (el && Date.now() >= noticeUntil) el.textContent = text;
+}
+
+/** A message the live layer's status line does not replace for a few seconds. */
+function showNotice(text: string): void {
+  noticeUntil = 0;
+  showStatus(text);
+  noticeUntil = Date.now() + 6_000;
 }
 
 function failed(error: unknown): void {
@@ -120,6 +129,7 @@ function start(): void {
         let trams: TramTimetable | null = null;
         let live: LiveHandle | null = null;
         let lastHeat: Heat = [];
+        let view = (): View => 'map';
         const sheet = startStationSheet(map, net, {
           base,
           trams: () => trams,
@@ -137,7 +147,7 @@ function start(): void {
         startPicking(map, { live: () => live, sheet, card });
         startSearch(net, (i, zoom) => {
           card.close();
-          sheet.open(i, readView(window.location.hash) === 'diagram' ? DIAGRAM_ZOOM : zoom);
+          sheet.open(i, view() === 'diagram' ? DIAGRAM_ZOOM : zoom);
         });
         live = startLive(map, net, {
           base,
@@ -158,13 +168,13 @@ function start(): void {
             sheet.received(board);
           },
         });
-        startViewSwitch(map, net, {
+        view = startViewSwitch(map, net, {
           url: `${import.meta.env.BASE_URL}geo/diagram.v1.json`,
-          status: showStatus,
+          status: showNotice,
           fit: window.innerWidth < window.innerHeight ? INNER : LONDON,
-          onView: (view) => {
-            live.moved(view === 'diagram');
-            drawView(map, net, view);
+          onView: (next) => {
+            live.moved(next === 'diagram');
+            drawView(map, net, next);
             setHeat(map, net, lastHeat);
           },
         });

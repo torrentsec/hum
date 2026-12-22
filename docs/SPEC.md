@@ -1230,7 +1230,7 @@ dest, via, stops: [{ id, platform, eta }], ahead, behind }`, asked again every
     the station complexes, so Liverpool Street is one result, ignoring case,
     punctuation and word order; if nothing fits, one mistake is forgiven from 4
     letters, two from 8. At most 8 results, each with its lines' colours. Picking one
-    flies to zoom 14.5 and opens its sheet. All in the browser: no request. It is also
+    flies to zoom 14.5 (12.2 on the diagram) and opens its sheet. All in the browser: no request. It is also
     the keyboard's way to a station.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.

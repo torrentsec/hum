@@ -7,7 +7,8 @@
 
 import { complexOf, tramsAt, type TramCall, type TramTimetable } from '@hum/engine';
 import type { NetworkFile } from '@hum/geo';
-import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
+import type { Map as MapLibreMap, Point } from 'maplibre-gl';
+import { Asker } from './ask.ts';
 import {
   boardGroups,
   busyText,
@@ -17,45 +18,12 @@ import {
   type Board,
   type BoardGroup,
 } from './board.ts';
+import { bar, byId, clock, closeOnEscape, el, reveal } from './dom.ts';
 
 /** A tap this close to a station dot (px) picks it. */
 const HIT_PX = 12;
 const REFRESH_MS = 30_000;
 const TICK_MS = 15_000;
-/** No answer on the socket this soon: ask over HTTP instead. */
-const SOCKET_WAIT_MS = 5_000;
-
-const clock = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/London',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-
-function byId<T extends HTMLElement>(id: string, type: new () => T): T {
-  const el = document.getElementById(id);
-  if (!(el instanceof type)) throw new Error(`station: #${id} is missing`);
-  return el;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function bar(colour: string): HTMLSpanElement {
-  const b = el('span', 'bar');
-  b.style.setProperty('--line', colour);
-  b.setAttribute('aria-hidden', 'true');
-  return b;
-}
 
 function renderGroup(g: BoardGroup): HTMLElement {
   const section = el('section', g.scheduled ? 'group scheduled' : 'group');
@@ -84,15 +52,11 @@ export interface StationOptions {
 export interface StationSheet {
   /** A station's next trains that arrived on the live socket, unchecked. */
   received: (body: unknown) => void;
-}
-
-/** True when a popover (the Lines panel) is open: Escape is its to handle. */
-function popoverOpen(): boolean {
-  try {
-    return document.querySelector(':popover-open') !== null;
-  } catch {
-    return false; // a browser without popovers
-  }
+  /** Opens a station's sheet; with `zoom`, flies there first (a search result). */
+  open: (station: number, zoom?: number) => void;
+  close: () => void;
+  /** The station dot nearest a point on the map, and how far off it is (px). */
+  at: (point: Point) => { station: number; distance: number } | null;
 }
 
 export function startStationSheet(
@@ -114,10 +78,7 @@ export function startStationSheet(
   let board: Board | null = null;
   let offset = 0; // server clock − client clock, from the last board
   let failed = false;
-  let askedAt = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
-  let waiting: ReturnType<typeof setTimeout> | undefined;
-  let abort: AbortController | null = null;
 
   const liveLines = (): boolean => linesAt(net, members).some((l) => l !== tram);
   const tramStops = (): number[] =>
@@ -157,7 +118,6 @@ export function startStationSheet(
 
   /** A board for the open station (null: the request failed). */
   const accept = (next: Board | null): void => {
-    clearTimeout(waiting);
     failed = next === null;
     if (next) {
       board = next;
@@ -166,24 +126,15 @@ export function startStationSheet(
     render();
   };
 
-  const fetchBoard = async (id: string): Promise<void> => {
-    abort?.abort();
-    const ctrl = new AbortController();
-    abort = ctrl;
-    try {
-      const res = await fetch(`${options.base}/station/${encodeURIComponent(id)}`, {
-        signal: ctrl.signal,
-      });
-      const next = res.ok ? readBoard(await res.json()) : null;
-      if (ctrl.signal.aborted || openId() !== id || (next && next.id !== id)) return;
+  const asker = new Asker<string>(
+    options.ask,
+    (id) => `${options.base}/station/${encodeURIComponent(id)}`,
+    (body, id) => {
+      const next = body === null ? null : readBoard(body);
+      if (next && next.id !== id) return;
       accept(next);
-    } catch (error) {
-      if (ctrl.signal.aborted) return;
-      console.warn('station: live times unavailable', error);
-      failed = true;
-      render();
-    }
-  };
+    },
+  );
 
   /** Asks for the open station's live times; a tram stop only needs drawing again. */
   const load = (): void => {
@@ -192,38 +143,31 @@ export function startStationSheet(
       render();
       return;
     }
-    askedAt = Date.now();
-    clearTimeout(waiting);
-    if (options.ask(id)) {
-      waiting = setTimeout(() => void fetchBoard(id), SOCKET_WAIT_MS);
-    } else void fetchBoard(id);
+    asker.ask(id);
   };
 
   const tick = (): void => {
     if (document.hidden) return;
-    if (Date.now() - askedAt >= REFRESH_MS) load();
+    if (asker.age() >= REFRESH_MS) load();
     else render();
   };
 
   const close = (): void => {
     if (timer !== null) clearInterval(timer);
     timer = null;
-    clearTimeout(waiting);
-    abort?.abort();
+    asker.stop();
     members = [];
     if (dialog.open) dialog.close();
   };
 
-  const open = (i: number): void => {
+  const open = (i: number, zoom?: number): void => {
     const st = net.stations[i];
     if (!st) return;
     const complex = complexOf(net.stations, i);
     members = complex?.members ?? [i];
     board = null;
     failed = false;
-    askedAt = 0;
-    clearTimeout(waiting);
-    abort?.abort();
+    asker.stop();
     title.textContent = complex?.name ?? st.name;
     linesList.replaceChildren(
       ...linesAt(net, members).map((li) => {
@@ -235,20 +179,9 @@ export function startStationSheet(
     );
     render();
     if (!dialog.open) dialog.show();
-    reveal(st.lon, st.lat);
+    reveal(map, dialog, [st.lon, st.lat], zoom);
     load();
     if (timer === null) timer = setInterval(tick, TICK_MS);
-  };
-
-  /** Where the sheet covers the station (along the bottom), slides the map to show it above. */
-  const reveal = (lon: number, lat: number): void => {
-    const sheet = dialog.getBoundingClientRect();
-    const mapBox = map.getContainer().getBoundingClientRect();
-    if (sheet.left > mapBox.left + 8) return; // a panel at the side: nothing covered
-    const p = map.project([lon, lat]);
-    const top = sheet.top - mapBox.top;
-    if (p.y < top - 24) return;
-    map.easeTo({ center: [lon, lat], offset: [0, -(mapBox.height - top) / 2], duration: 400 });
   };
 
   // The credits' height, so the sheet sits above them on narrow screens.
@@ -266,18 +199,13 @@ export function startStationSheet(
   dialog.addEventListener('close', () => {
     if (members.length > 0) close();
   });
-  document.addEventListener('keydown', (e) => {
-    // A modal (About) or a popover (Lines) on top handles its own Escape.
-    if (e.key !== 'Escape' || !dialog.open) return;
-    if (document.querySelector('dialog:modal') || popoverOpen()) return;
-    close();
-  });
+  closeOnEscape(dialog, close);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && dialog.open) tick();
   });
 
-  map.on('click', (e: MapMouseEvent) => {
-    const { x, y } = e.point;
+  const at = ({ x, y }: Point): { station: number; distance: number } | null => {
+    if (!map.getLayer('station')) return null;
     const hits = map.queryRenderedFeatures(
       [
         [x - HIT_PX, y - HIT_PX],
@@ -299,21 +227,17 @@ export function startStationSheet(
         best = i;
       }
     }
-    if (best !== null) open(best);
-  });
-  map.on('mouseenter', 'station', () => {
-    map.getCanvas().style.cursor = 'pointer';
-  });
-  map.on('mouseleave', 'station', () => {
-    map.getCanvas().style.cursor = '';
-  });
-
+    return best === null ? null : { station: best, distance: Math.sqrt(bestD) };
+  };
   return {
     received: (body) => {
       const next = members.length === 0 ? null : readBoard(body);
       if (!next || next.id !== openId()) return; // late, for a station since closed
-      abort?.abort(); // an HTTP request in flight is not needed now
+      asker.settle();
       accept(next);
     },
+    open,
+    close,
+    at,
   };
 }

@@ -6,6 +6,7 @@ import {
   loadTrams,
   londonTime,
   scheduledTrams,
+  tramJourney,
   tramsAt,
   type TramTimetable,
 } from '../src/trams.ts';
@@ -173,5 +174,39 @@ describe('scheduledTrams on the real timetable', () => {
     }
     expect(before.size).toBeGreaterThan(15);
     expect(moved).toBeLessThan(before.size);
+  });
+});
+
+describe('tramJourney', () => {
+  const segments: { from: number; to: number }[] = [];
+  segments[10] = { from: 0, to: 1 };
+  segments[11] = { from: 1, to: 2 };
+  const tt: TramTimetable = {
+    line: 7,
+    routes: [{ mins: [0, 2, 5], segs: [10, 11], total: 5 }],
+    days: { weekday: [360, 0, 370, 0], saturday: [], sunday: [] },
+  };
+  const at = (hhmmss: string) => Date.parse(`2026-12-21T${hhmmss}Z`);
+  const idAt = (now: number) => scheduledTrams(tt, now)[0]?.[0] ?? -1;
+
+  it('lists the stops ahead of a running tram, and where it ends', () => {
+    const now = at('06:01:00');
+    expect(tramJourney(tt, segments, idAt(now), now)).toEqual({
+      dest: 2,
+      stops: [
+        { station: 1, at: at('06:02:00') },
+        { station: 2, at: at('06:05:00') },
+      ],
+    });
+    const later = at('06:03:30');
+    expect(tramJourney(tt, segments, idAt(later), later)?.stops).toEqual([
+      { station: 2, at: at('06:05:00') },
+    ]);
+  });
+
+  it('gives nothing for a tram that is not running', () => {
+    const id = idAt(at('06:01:00'));
+    expect(tramJourney(tt, segments, id, at('06:07:00'))).toBeNull();
+    expect(tramJourney(tt, segments, 999_999, at('06:01:00'))).toBeNull();
   });
 });

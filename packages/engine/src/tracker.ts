@@ -227,6 +227,11 @@ export class Tracker {
     return [...this.trains.values()].sort((a, b) => a.id - b.id);
   }
 
+  /** One train by id, or null when it is not running (read, don't change it). */
+  train(id: number): Readonly<Train> | null {
+    return this.trains.get(id) ?? null;
+  }
+
   /** When the line was last updated (epoch ms), null before its first update. */
   lineTime(line: number): number | null {
     return this.lineNow.get(line) ?? this.lastNow;

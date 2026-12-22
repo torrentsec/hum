@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { backoff, liveBase, readFrame, socketUrl } from './feed.ts';
 import { dotScale, paintDots } from './live-layer.ts';
 import { Tracks } from './tracks.ts';
-import { FADE_IN_MS, FADE_OUT_MS, makeFrame, targetF, TrainStore } from './trains.ts';
+import { FADE_IN_MS, FADE_OUT_MS, makeFrame, nearestDot, targetF, TrainStore } from './trains.ts';
 
 /**
  * A straight line A–B–C–D along the equator, 1000 m per segment, both ways:
@@ -307,5 +307,27 @@ describe('paintDots', () => {
     paintDots(frame, { palette, live: 3, paused: false, shown }, core, halo);
     expect(alphas(core)).toEqual([255, 0, 0]);
     expect(alphas(halo)).toEqual([70, 0, 0]);
+  });
+});
+
+describe('picking a train', () => {
+  it('finds the nearest visible dot within reach, and says where the train is', () => {
+    const store = new TrainStore(new Tracks(network()));
+    const locs = ['Between A and B'];
+    const first: TrainTuple = [1, 0, 0, 500, 60, 0, 0, 0];
+    store.reset({ ...snap(0, [first, tuple(2, 1, 500, -1)]), locs }, 0);
+    store.frame(0, 0, makeFrame(4));
+    const frame = store.frame(FADE_IN_MS, 0, makeFrame(4));
+    const zoom = 14; // 1 px ≈ 0.0000429°
+    const hit = nearestDot(frame, { lng: 0.0046, lat: 0 }, zoom, 14);
+    expect(frame.ids[hit?.index ?? -1]).toBe(1);
+    expect(hit?.distance).toBeLessThan(5);
+    expect(nearestDot(frame, { lng: 0.007, lat: 0 }, zoom, 14)).toBeNull();
+    expect(nearestDot(frame, { lng: 0.0046, lat: 0 }, zoom, 14, new Uint8Array(1))).toBeNull();
+    expect(store.look(1)).toMatchObject({ seg: 0, loc: 'Between A and B', arrive: 60_000 });
+    expect(store.look(2)).toMatchObject({ seg: 1, loc: null, arrive: null, gone: false });
+    store.apply(delta(1_000, [], [1]), 1_000);
+    expect(store.look(1)?.gone).toBe(true);
+    expect(store.look(3)).toBeNull();
   });
 });

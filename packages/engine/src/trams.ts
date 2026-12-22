@@ -127,6 +127,35 @@ export function tramsAt(
   return out.sort((a, b) => a.at - b.at);
 }
 
+/** The rest of a scheduled tram's journey (the train card, §11). */
+export interface TramJourney {
+  dest: number;
+  /** Stops still ahead (or just reached), in order; `at` in epoch ms. */
+  stops: { station: number; at: number }[];
+}
+
+/** The journey of the tram `scheduledTrams` gave this id, or null when it is not running. */
+export function tramJourney(
+  tt: TramTimetable,
+  segments: readonly { from: number; to: number }[],
+  id: number,
+  now: number,
+): TramJourney | null {
+  let out: TramJourney | null = null;
+  departures(tt, now, (dep, r, min, journey) => {
+    if (journey !== id || min < dep || min > dep + r.total + HOLD_MIN) return;
+    const stops: TramJourney['stops'] = [];
+    let dest = -1;
+    r.segs.forEach((seg, k) => {
+      dest = segments[seg]?.to ?? -1;
+      const at = now + (dep + (r.mins[k + 1] ?? 0) - min) * 60_000;
+      if (at >= now - 30_000) stops.push({ station: dest, at });
+    });
+    if (dest >= 0) out = { dest, stops };
+  });
+  return out;
+}
+
 /**
  * Every departure of yesterday's and today's service days: its time (minutes
  * after its day's midnight), route, `now` in that day's minutes, and an id

@@ -22,6 +22,8 @@ interface Shown {
   id: number;
   line: number;
   tuple: TrainTuple;
+  /** Where the feed says it is, in words (tube only). */
+  loc: string | null;
   /** Server time the tuple's position refers to (epoch ms). */
   ts: number;
   /** Drawn position. */
@@ -52,6 +54,8 @@ export interface Frame {
   lines: Uint16Array;
   /** 0..1 per dot. */
   alpha: Float32Array;
+  /** Train id per dot (live and scheduled ids are separate series). */
+  ids: Float64Array;
 }
 
 export function makeFrame(capacity: number): Frame {
@@ -60,7 +64,53 @@ export function makeFrame(capacity: number): Frame {
     positions: new Float32Array(capacity * 2),
     lines: new Uint16Array(capacity),
     alpha: new Float32Array(capacity),
+    ids: new Float64Array(capacity),
   };
+}
+
+/** What the train card shows of a dot (SPEC §11). */
+export interface TrainLook {
+  line: number;
+  seg: number;
+  /** Drawn fraction of the segment, 0..1. */
+  f: number;
+  /** Server time it reaches the segment's end (epoch ms); null = holding. */
+  arrive: number | null;
+  flags: number;
+  loc: string | null;
+  /** Where its dot is drawn: [lon, lat]. */
+  at: [number, number];
+  gone: boolean;
+}
+
+/**
+ * The dot nearest a point, within `radius` pixels at `zoom` (512 px tiles, no
+ * rotation or pitch); null when there is none. Dots nearly faded out and those of
+ * hidden lines are passed over.
+ */
+export function nearestDot(
+  frame: Frame,
+  at: { lng: number; lat: number },
+  zoom: number,
+  radius: number,
+  shown?: Uint8Array,
+): { index: number; distance: number } | null {
+  const x = (512 * 2 ** zoom) / 360;
+  const y = x / Math.cos((at.lat * Math.PI) / 180);
+  let index = -1;
+  let best = radius;
+  for (let i = 0; i < frame.count; i++) {
+    if ((frame.alpha[i] ?? 0) < 0.1 || shown?.[frame.lines[i] ?? 0] === 0) continue;
+    const d = Math.hypot(
+      ((frame.positions[2 * i] ?? 0) - at.lng) * x,
+      ((frame.positions[2 * i + 1] ?? 0) - at.lat) * y,
+    );
+    if (d <= best) {
+      best = d;
+      index = i;
+    }
+  }
+  return index < 0 ? null : { index, distance: best };
 }
 
 export class TrainStore {
@@ -78,15 +128,20 @@ export class TrainStore {
 
   /** A full snapshot: every listed train is updated or added; the rest fade out. */
   reset(snap: Snapshot, now: number): void {
-    this.replace(snap.t, snap.ts, now);
+    this.replace(snap.t, snap.ts, now, snap.locs);
   }
 
   /** Every train in `tuples` (positions at server time `ts`) is updated or added; the rest fade out. */
-  replace(tuples: readonly TrainTuple[], ts: number, now: number): void {
+  replace(
+    tuples: readonly TrainTuple[],
+    ts: number,
+    now: number,
+    locs: readonly string[] = [],
+  ): void {
     const listed = new Set<number>();
     for (const t of tuples) {
       listed.add(t[0]);
-      this.put(t, ts, now);
+      this.put(t, ts, now, locs);
     }
     for (const train of this.trains.values()) {
       if (!listed.has(train.id) && train.goneAt === null) train.goneAt = now;
@@ -94,17 +149,39 @@ export class TrainStore {
   }
 
   apply(delta: Delta, now: number): void {
-    for (const t of delta.t) this.put(t, delta.ts, now);
+    for (const t of delta.t) this.put(t, delta.ts, now, delta.locs);
     for (const id of delta.gone) {
       const train = this.trains.get(id);
       if (train && train.goneAt === null) train.goneAt = now;
     }
   }
 
-  private put(t: TrainTuple, ts: number, now: number): void {
+  /** One train's state for the card, or null when it is no longer drawn. */
+  look(id: number): TrainLook | null {
+    const t = this.trains.get(id);
+    if (!t) return null;
+    const eta = t.tuple[4];
+    const at = new Float32Array(2);
+    this.tracks.pointAt(t.seg, t.f, at, 0);
+    return {
+      line: t.line,
+      // Where the server has it: the dot may still be gliding there.
+      seg: t.tuple[2],
+      f: t.seg === t.tuple[2] ? t.f : t.tuple[3] / 1000,
+      arrive: eta < 0 ? null : t.ts + eta * 1000,
+      flags: t.tuple[6],
+      loc: t.loc,
+      at: [at[0] ?? 0, at[1] ?? 0],
+      gone: t.goneAt !== null,
+    };
+  }
+
+  private put(t: TrainTuple, ts: number, now: number, locs: readonly string[]): void {
+    const loc = locs[t[7]] ?? null;
     const known = this.trains.get(t[0]);
     if (known && known.goneAt === null) {
       known.tuple = t;
+      known.loc = loc;
       known.ts = ts;
       known.line = t[1];
       return;
@@ -113,6 +190,7 @@ export class TrainStore {
       id: t[0],
       line: t[1],
       tuple: t,
+      loc,
       ts,
       seg: t[2],
       f: t[3] / 1000,
@@ -138,6 +216,7 @@ export class TrainStore {
       frame.positions.set(out.positions.subarray(0, 2 * start));
       frame.lines.set(out.lines.subarray(0, start));
       frame.alpha.set(out.alpha.subarray(0, start));
+      frame.ids.set(out.ids.subarray(0, start));
     }
     let n = start;
     for (const train of this.trains.values()) {
@@ -156,10 +235,9 @@ export class TrainStore {
       if (train.ghost) {
         const ghostAlpha = train.ghost.alpha * (1 - (now - train.ghost.since) / FADE_IN_MS);
         if (ghostAlpha <= 0) train.ghost = null;
-        else
-          n = emit(frame, n, this.tracks, train.ghost.seg, train.ghost.f, train.line, ghostAlpha);
+        else n = emit(frame, n, this.tracks, train.ghost.seg, train.ghost.f, train, ghostAlpha);
       }
-      n = emit(frame, n, this.tracks, train.seg, train.f, train.line, alpha);
+      n = emit(frame, n, this.tracks, train.seg, train.f, train, alpha);
     }
     frame.count = n;
     return frame;
@@ -219,11 +297,12 @@ function emit(
   tracks: Tracks,
   seg: number,
   f: number,
-  line: number,
+  train: { id: number; line: number },
   alpha: number,
 ): number {
   tracks.pointAt(seg, f, frame.positions, 2 * n);
-  frame.lines[n] = line;
+  frame.lines[n] = train.line;
+  frame.ids[n] = train.id;
   frame.alpha[n] = alpha;
   return n + 1;
 }

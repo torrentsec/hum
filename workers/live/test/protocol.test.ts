@@ -11,6 +11,8 @@ import {
   readClientMessage,
   stationFrame,
   stationPath,
+  trainFrame,
+  trainPath,
   tokenMatches,
   type Envelope,
   type Head,
@@ -183,5 +185,23 @@ describe('station requests (§11)', () => {
       stationFrame({ id: '940GZZLUKSX', now: 5, live: false, trains: [] }),
     ) as unknown;
     expect(frame).toEqual({ type: 'station', id: '940GZZLUKSX', now: 5, live: false, trains: [] });
+  });
+});
+
+describe('train requests (§11)', () => {
+  it('reads the train id from the path, and nothing else', () => {
+    expect(trainPath('/train/412')).toBe(412);
+    expect(trainPath('/train/')).toBeNull();
+    expect(trainPath('/train/-1')).toBeNull();
+    expect(trainPath('/train/4x')).toBeNull();
+    expect(trainPath('/train/4/5')).toBeNull();
+  });
+
+  it('reads train messages from a socket', () => {
+    expect(readClientMessage('{"type":"train","id":412}')).toEqual({ type: 'train', id: 412 });
+    expect(readClientMessage('{"type":"train","id":"412"}')).toBeNull();
+    expect(readClientMessage('{"type":"train","id":-1}')).toBeNull();
+    expect(readClientMessage('{"type":"train","id":1.5}')).toBeNull();
+    expect(JSON.parse(trainFrame({ id: 412 }))).toEqual({ type: 'train', id: 412 });
   });
 });

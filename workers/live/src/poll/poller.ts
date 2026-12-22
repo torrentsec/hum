@@ -21,6 +21,7 @@ import {
   type Trip,
 } from '@hum/engine';
 import { board, stationOf, type Board, type LineBoard } from './board.ts';
+import { trainCard, type TrainCard } from './train.ts';
 import { Crowd, type Busy, type CrowdHealth, type CrowdSaved } from './crowd.ts';
 import {
   afterFailure,
@@ -697,6 +698,12 @@ export class Poller {
     for (const m of list[own]?.members ?? [station])
       if (home[m] === own) busy ??= this.crowd.busy(m, now);
     return { ...b, busy };
+  }
+
+  /** A train's journey by its id (§11, train card); null when it is not running. */
+  train(id: number, now: number): TrainCard | null {
+    const t = this.tracker.train(id);
+    return t && trainCard(this.net, t, this.boards.get(t.line), now);
   }
 
   /** A response in the window's request counts. */

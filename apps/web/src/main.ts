@@ -15,7 +15,10 @@ import { startLive, type LiveHandle } from './live/live-layer.ts';
 import { addNetworkLayers, setHeat, setHiddenLines, showHeat } from './map-layers.ts';
 import { baseStyle } from './style.ts';
 import { lightDismiss, polyfill, startHeatToggle, startLineFilter } from './ui/controls.ts';
+import { startPicking } from './ui/pick.ts';
+import { startSearch } from './ui/search.ts';
 import { startStationSheet } from './ui/station.ts';
+import { startTrainCard } from './ui/train.ts';
 
 type Bounds = [[number, number], [number, number]];
 
@@ -118,6 +121,20 @@ function start(): void {
           trams: () => trams,
           ask: (id) => live?.askStation(id) ?? false,
         });
+        const card = startTrainCard(map, net, {
+          base,
+          trams: () => trams,
+          live: () => live,
+          openStation: (i) => {
+            card.close();
+            sheet.open(i);
+          },
+        });
+        startPicking(map, { live: () => live, sheet, card });
+        startSearch(net, (i, zoom) => {
+          card.close();
+          sheet.open(i, zoom);
+        });
         live = startLive(map, net, {
           base,
           status: showStatus,
@@ -128,6 +145,9 @@ function start(): void {
           },
           onTrams: (tt) => {
             trams = tt;
+          },
+          onTrain: (answer) => {
+            card.received(answer);
           },
           onStation: (board) => {
             sheet.received(board);

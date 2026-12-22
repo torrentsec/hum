@@ -18,3 +18,9 @@ of them.
 `headways.v1.json` is built by `packages/geo` (`build:headways`) from the tube and DLR
 timetables: Powered by TfL Open Data. Timetabled trains per hour on each directed segment
 of the `network.v1.json` build named in its `net` field, for the gap heat.
+
+`diagram.v1.json` is Hum's own schematic, built by `packages/geo` (`build:diagram`) from
+the `network.v1.json` build named in its `net` field only. It is made available under the
+same Open Database Licence 1.0, with the same credits.
+
+The project's MIT licence covers its code, not these data files.

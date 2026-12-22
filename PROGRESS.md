@@ -347,6 +347,9 @@ preview links. Item 0 below is now about watching production.
   filter can sit beside the view; credits collapse only on narrow screens (OSMF guidance).
 - 2026-12-19 **Line colours from TfL's Colour Standard issue 11** (Overground swatches sampled from
   TfL's 2024 lines PDF): two colour lists found online were wrong or out of date.
+- 2026-12-22 **Licence: MIT for the code** (Daniel asked for the most appropriate one): short, well
+  known, compatible with every dependency (MIT, ISC, BSD, Apache-2.0). Data files keep their
+  own terms: network and diagram ODbL 1.0, timetables their source's (`geo/NOTICE.md`).
 - 2026-12-19 `network.v1.json` contains OSM-derived geometry, so it is published under ODbL 1.0
   (`apps/web/public/geo/NOTICE.md`, SPEC §9); the map footer already credits OpenStreetMap.
 - 2026-12-19 Overpass: `overpass-api.de` sometimes resets connections from the sandbox; the fetch

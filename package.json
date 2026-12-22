@@ -1,6 +1,7 @@
 {
   "name": "hum",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "A live, ambient map of every train moving across Greater London.",
   "packageManager": "pnpm@10.28.0",

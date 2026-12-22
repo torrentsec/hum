@@ -17,11 +17,14 @@ import {
   readClientMessage,
   stationFrame,
   stationPath,
+  trainFrame,
+  trainPath,
   tokenMatches,
   type Envelope,
   type Head,
 } from './protocol.ts';
 import { stationOf, type Board } from './poll/board.ts';
+import { noCard, type TrainCard } from './poll/train.ts';
 import { Poller } from './poll/poller.ts';
 import { headways, network, POLL_ON, shared, tflCrowd, tflFetch } from './poll/runtime.ts';
 
@@ -59,6 +62,7 @@ function parseOr(text: string | null, fallback: unknown): unknown {
 interface Attachment {
   lastResync: number;
   lastStation: number;
+  lastTrain: number;
 }
 
 export class LiveMap extends DurableObject<LiveEnv> {
@@ -112,6 +116,9 @@ export class LiveMap extends DurableObject<LiveEnv> {
     if (POLL_ON) await this.startLoop();
     const stationId = request.method === 'GET' ? stationPath(url.pathname) : null;
     if (stationId !== null) return this.station(stationId, corsHeaders(origin, origins));
+    const trainId = request.method === 'GET' ? trainPath(url.pathname) : null;
+    if (trainId !== null)
+      return json(this.train(trainId, Date.now()), 200, corsHeaders(origin, origins));
     switch (`${request.method} ${url.pathname}`) {
       case 'POST /ingest':
         if (POLL_ON) return json({ error: 'polling: this Worker fetches TfL itself' }, 409);
@@ -252,7 +259,11 @@ export class LiveMap extends DurableObject<LiveEnv> {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ lastResync: 0, lastStation: 0 } satisfies Attachment);
+    server.serializeAttachment({
+      lastResync: 0,
+      lastStation: 0,
+      lastTrain: 0,
+    } satisfies Attachment);
     const head = this.load();
     if (head) server.send(helloFrame(head, Date.now()));
     return new Response(null, { status: 101, webSocket: client });
@@ -264,12 +275,18 @@ export class LiveMap extends DurableObject<LiveEnv> {
     if (!msg) return;
     const now = Date.now();
     const saved = ws.deserializeAttachment() as Partial<Attachment> | null;
-    const att: Attachment = { lastResync: 0, lastStation: 0, ...saved };
+    const att: Attachment = { lastResync: 0, lastStation: 0, lastTrain: 0, ...saved };
     if (msg.type === 'resync') {
       if (now - att.lastResync < RESYNC_EVERY_MS) return;
       ws.serializeAttachment({ ...att, lastResync: now } satisfies Attachment);
       const head = this.load();
       if (head) ws.send(helloFrame(head, now));
+      return;
+    }
+    if (msg.type === 'train') {
+      if (now - att.lastTrain < STATION_EVERY_MS) return;
+      ws.serializeAttachment({ ...att, lastTrain: now } satisfies Attachment);
+      ws.send(trainFrame(this.train(msg.id, now)));
       return;
     }
     // A station's next trains (§11): on the socket, so an open sheet costs no
@@ -320,6 +337,11 @@ export class LiveMap extends DurableObject<LiveEnv> {
         busy: null,
       }
     );
+  }
+
+  /** A train's journey from the latest predictions (§11); no upstream call. */
+  private train(id: number, now: number): TrainCard {
+    return (POLL_ON ? shared.poller?.train(id, now) : null) ?? noCard(id, now);
   }
 
   private health(cors: Record<string, string>): Response {

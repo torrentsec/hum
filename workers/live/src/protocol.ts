@@ -158,10 +158,16 @@ export function stationPath(pathname: string): string | null {
   return /^\/station\/([0-9A-Za-z]{4,20})$/.exec(pathname)?.[1] ?? null;
 }
 
-/** A socket message, parsed: `resync`, or a station's board asked for by id; else null. */
+/** The train id in `GET /train/:id` (§11, train card), or null when the path is not one. */
+export function trainPath(pathname: string): number | null {
+  const id = /^\/train\/([0-9]{1,12})$/.exec(pathname)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
+/** A socket message, parsed: `resync`, a station's board or a train's card by id; else null. */
 export function readClientMessage(
   message: string,
-): { type: 'resync' } | { type: 'station'; id: string } | null {
+): { type: 'resync' } | { type: 'station'; id: string } | { type: 'train'; id: number } | null {
   if (message.length > 256) return null;
   let msg: unknown;
   try {
@@ -174,7 +180,14 @@ export function readClientMessage(
   if (type === 'resync') return { type };
   if (type === 'station' && typeof id === 'string' && /^[0-9A-Za-z]{4,20}$/.test(id))
     return { type, id };
+  if (type === 'train' && typeof id === 'number' && Number.isSafeInteger(id) && id >= 0)
+    return { type, id };
   return null;
+}
+
+/** A train's card for one socket (§11): the object's answer to `{"type":"train","id":…}`. */
+export function trainFrame(card: object): string {
+  return JSON.stringify({ type: 'train', ...card });
 }
 
 /** A station's board for one socket (§11): the object's answer to `{"type":"station","id":…}`. */

@@ -15,6 +15,7 @@
     "build:tram": "node scripts/build-tram.ts",
     "fetch:headways": "node scripts/fetch-headways.ts",
     "build:headways": "node scripts/build-headways.ts",
+    "build:diagram": "node scripts/build-diagram.ts",
     "check:locations": "node scripts/check-locations.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"

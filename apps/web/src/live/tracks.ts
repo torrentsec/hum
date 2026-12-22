@@ -32,6 +32,11 @@ export class Tracks {
     );
   }
 
+  /** The network's coordinates changed (map ↔ diagram): forget what was measured on the old ones. */
+  moved(): void {
+    this.cumulative.clear();
+  }
+
   /** Writes `[lon, lat]` at fraction `f` (0..1) of segment `seg` into `out[at]`, `out[at + 1]`. */
   pointAt(seg: number, f: number, out: Float32Array, at: number): void {
     const s = this.net.segments[seg];

@@ -11,7 +11,7 @@ import { glowColour } from '../lines.ts';
 import { LiveFeed } from './feed.ts';
 import { type Heat, readHeat, sameHeat } from './heat.ts';
 import { Tracks } from './tracks.ts';
-import { type Frame, makeFrame, TrainStore } from './trains.ts';
+import { type Frame, makeFrame, nearestDot, type TrainLook, TrainStore } from './trains.ts';
 import { fetchTrams, placeTrams, TRAM_REFRESH_MS } from './trams.ts';
 
 /** No message for this long: "Live feed paused" and the dots dim (SPEC §4.3). */
@@ -39,18 +39,43 @@ export interface LiveOptions {
   onHeat?: (heat: Heat) => void;
   /** The tram timetable, once loaded: the station sheet lists scheduled trams from it (§11). */
   onTrams?: (tt: TramTimetable) => void;
+  /** A train's journey arrived on the socket (§11), unchecked. */
+  onTrain?: (card: unknown) => void;
   /** A station's next trains arrived on the socket (§11), unchecked. */
   onStation?: (board: unknown) => void;
+}
+
+/** A dot on the map: a live train, or a tram from the timetable. */
+export interface TrainRef {
+  id: number;
+  scheduled: boolean;
 }
 
 export interface LiveHandle {
   stop: () => void;
   /** Asks for a station's next trains on the live socket; false when it is not open. */
   askStation: (id: string) => boolean;
+  /** The same for a live train's journey. */
+  askTrain: (id: number) => boolean;
+  /** The dot nearest a point, within `radius` pixels. */
+  pick: (
+    at: { lng: number; lat: number },
+    radius: number,
+  ) => { ref: TrainRef; distance: number } | null;
+  /** A train's state now, or null when it is no longer on the map. */
+  look: (ref: TrainRef) => TrainLook | null;
+  /** Rings a dot (the open card's), or none. */
+  select: (ref: TrainRef | null) => void;
+  /** The network's coordinates changed (map ↔ diagram). */
+  moved: (diagram: boolean) => void;
+  /** The server's clock less ours, ms. */
+  offset: () => number;
 }
 
 export interface Paint {
   palette: readonly (readonly [number, number, number])[];
+  /** The dots' own colours, when not the halo's: paler, to stand out on the diagram's bold lines. */
+  cores?: Paint['palette'] | undefined;
   /** Dots before this index are live; the rest are the timetable's trams. */
   live: number;
   /** The live feed is paused: its dots dim, the timetable's don't. */
@@ -69,9 +94,13 @@ export function paintDots(frame: Frame, p: Paint, colours: Uint8Array, halos: Ui
     const hidden = p.shown !== undefined && p.shown[line] === 0;
     const a = hidden ? 0 : (frame.alpha[i] ?? 0) * (p.paused && i < p.live ? 0.5 : 1);
     const j = 4 * i;
-    colours[j] = halos[j] = r;
-    colours[j + 1] = halos[j + 1] = g;
-    colours[j + 2] = halos[j + 2] = b;
+    const core = p.cores?.[line];
+    halos[j] = r;
+    halos[j + 1] = g;
+    halos[j + 2] = b;
+    colours[j] = core?.[0] ?? r;
+    colours[j + 1] = core?.[1] ?? g;
+    colours[j + 2] = core?.[2] ?? b;
     colours[j + 3] = Math.round(255 * a);
     halos[j + 3] = Math.round(70 * a);
   }
@@ -82,6 +111,8 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
   const tracks = new Tracks(net);
   const store = new TrainStore(tracks);
   const palette = net.lines.map((l) => rgb(glowColour(l.colour)));
+  const pale = palette.map((c) => c.map((v) => Math.round(v + (255 - v) * 0.75)) as typeof c);
+  let diagram = false;
   const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
   map.addControl(overlay);
 
@@ -122,6 +153,10 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     onEvent: (event) => {
       if (event.type === 'station') {
         options.onStation?.(event.board);
+        return;
+      }
+      if (event.type === 'train') {
+        options.onTrain?.(event.card);
         return;
       }
       const now = Date.now();
@@ -170,12 +205,26 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
       });
   }
 
+  let selected: TrainRef | null = null;
+  /** Dots before this index in `frame` are live. */
+  let liveCount = 0;
+  /** The selected dot's place in the last frame (its newest: a ghost comes first), or null. */
+  const ringAt = (): [number, number] | null => {
+    if (!selected) return null;
+    const [from, to] = selected.scheduled ? [liveCount, frame.count] : [0, liveCount];
+    for (let i = to - 1; i >= from; i--)
+      if (frame.ids[i] === selected.id && options.shown?.[frame.lines[i] ?? 0] !== 0)
+        return [frame.positions[2 * i] ?? 0, frame.positions[2 * i + 1] ?? 0];
+    return null;
+  };
+
   let raf = 0;
   const draw = (): void => {
     raf = requestAnimationFrame(draw);
     const now = Date.now();
     frame = store.frame(now, now + (offset ?? 0), frame);
     const live = frame.count;
+    liveCount = live;
     frame = trams.frame(now, now, frame, live);
     if (colours.length < frame.lines.length * 4) {
       colours = new Uint8Array(frame.lines.length * 4);
@@ -183,8 +232,10 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
     }
     // A paused feed dims the live dots; the timetable's trams don't depend on it.
     const paused = lastMessage > 0 && now - lastMessage > PAUSED_MS;
-    paintDots(frame, { palette, live, paused, shown: options.shown }, colours, haloColours);
+    const cores = diagram ? pale : undefined;
+    paintDots(frame, { palette, cores, live, paused, shown: options.shown }, colours, haloColours);
     const scale = dotScale(map.getZoom());
+    const ring = ringAt();
     const data = (fill: Uint8Array) => ({
       length: frame.count,
       attributes: {
@@ -215,6 +266,19 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
           stroked: false,
           parameters: { depthCompare: 'always' },
         }),
+        new ScatterplotLayer<[number, number]>({
+          id: 'train-ring',
+          data: ring ? [ring] : [],
+          getPosition: (p) => p,
+          radiusUnits: 'pixels',
+          getRadius: 7 * scale,
+          filled: false,
+          stroked: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 1.5,
+          getLineColor: [230, 237, 243, 230],
+          parameters: { depthCompare: 'always' },
+        }),
       ],
     });
   };
@@ -230,5 +294,21 @@ export function startLive(map: MapLibreMap, net: NetworkFile, options: LiveOptio
       map.removeControl(overlay);
     },
     askStation: (id) => feed.askStation(id),
+    askTrain: (id) => feed.askTrain(id),
+    pick: (at, radius) => {
+      const hit = nearestDot(frame, at, map.getZoom(), radius, options.shown);
+      if (!hit) return null;
+      const ref = { id: frame.ids[hit.index] ?? 0, scheduled: hit.index >= liveCount };
+      return { ref, distance: hit.distance };
+    },
+    look: (ref) => (ref.scheduled ? trams : store).look(ref.id),
+    select: (ref) => {
+      selected = ref;
+    },
+    moved: (to) => {
+      diagram = to;
+      tracks.moved();
+    },
+    offset: () => offset ?? 0,
   };
 }

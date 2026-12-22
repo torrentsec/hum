@@ -39,6 +39,15 @@ describe('normalise', () => {
     expect(dropped).toEqual(emptyDropped());
   });
 
+  it('keeps the branch when the feed names one', () => {
+    const via = (towards: string) =>
+      normalise([arrival({ towards })], 0, NOW, net, emptyDropped())[0]?.via;
+    expect(via('Morden via Bank')).toBe('Bank');
+    expect(via('Edgware via CX')).toBe('Charing Cross');
+    expect(via('Morden')).toBeUndefined();
+    expect(via('Check Front of Train')).toBeUndefined();
+  });
+
   it('treats blank and all-zero vehicle ids as missing', () => {
     const ps = normalise(
       [arrival({ vehicleId: '' }), arrival({ vehicleId: '000' }), arrival({ vehicleId: ' 007 ' })],

@@ -8,6 +8,7 @@ export type {
   NetworkFile,
   SourceRef,
 } from './network.ts';
+export type { DiagramFile } from './diagram.ts';
 export type { Mode } from './tfl/lines.ts';
 export type { DayType, TramFile } from './tfl/tram.ts';
 export type { HeadwayDay, HeadwayDayData, HeadwayFile } from './tfl/headways.ts';

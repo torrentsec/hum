@@ -8,7 +8,9 @@ export type FeedEvent =
   | { type: 'snapshot'; snap: Snapshot; net: string; sent: number | null }
   | { type: 'delta'; delta: Delta; sent: number | null }
   /** A station's next trains (§11), the answer to `askStation`; checked by the sheet. */
-  | { type: 'station'; board: unknown; sent: null };
+  | { type: 'station'; board: unknown; sent: null }
+  /** A train's journey (§11), the answer to `askTrain`; checked by the card. */
+  | { type: 'train'; card: unknown; sent: null };
 
 export interface FeedHandlers {
   onEvent: (event: FeedEvent) => void;
@@ -71,6 +73,9 @@ export function readFrame(
   if (m['type'] === 'station') {
     return { event: { type: 'station', board: m, sent: null }, seq: null, resync: false };
   }
+  if (m['type'] === 'train') {
+    return { event: { type: 'train', card: m, sent: null }, seq: null, resync: false };
+  }
   if (m['type'] === 'delta' && Array.isArray(m['t']) && typeof m['seq'] === 'number') {
     const delta = m as unknown as Delta;
     return {
@@ -107,9 +112,18 @@ export class LiveFeed {
    * answer comes as a `station` event. False when the socket is not open.
    */
   askStation(id: string): boolean {
+    return this.ask({ type: 'station', id });
+  }
+
+  /** The same for a train's journey; the answer comes as a `train` event. */
+  askTrain(id: number): boolean {
+    return this.ask({ type: 'train', id });
+  }
+
+  private ask(message: object): boolean {
     const ws = this.socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    ws.send(JSON.stringify({ type: 'station', id }));
+    ws.send(JSON.stringify(message));
     return true;
   }
 

@@ -25,6 +25,8 @@ export interface Prediction {
   direction: 'inbound' | 'outbound' | null;
   /** Raw `currentLocation` (tube only), or null when empty. */
   loc: string | null;
+  /** The branch it takes, when the feed says so ("Morden via Bank"): "Bank". */
+  via?: string;
 }
 
 /** Why predictions were dropped, counted for /health. */
@@ -85,6 +87,13 @@ function text(record: Record<string, unknown>, field: string): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+/** "Edgware via CX" → "Charing Cross"; null when no branch is named. */
+function viaOf(towards: string | null): string | null {
+  const via = towards === null ? null : /\svia\s+(\S.*)$/i.exec(towards)?.[1];
+  if (via == null) return null;
+  return /^(?:CX|Charing X)$/i.test(via) ? 'Charing Cross' : via;
+}
+
 /** Predictions from one arrivals body; `dropped` counts what was left out. */
 export function normalise(
   body: unknown,
@@ -136,7 +145,7 @@ export function normalise(
     const vehicle = text(r, 'vehicleId');
     const dir = text(r, 'direction');
     const destId = text(r, 'destinationNaptanId');
-    out.push({
+    const p: Prediction = {
       line,
       vehicle: vehicle === null || /^0+$/.test(vehicle) ? null : vehicle,
       station,
@@ -145,7 +154,10 @@ export function normalise(
       platform: text(r, 'platformName'),
       direction: dir === 'inbound' || dir === 'outbound' ? dir : null,
       loc: text(r, 'currentLocation'),
-    });
+    };
+    const via = viaOf(text(r, 'towards'));
+    if (via !== null) p.via = via;
+    out.push(p);
   }
   return out;
 }

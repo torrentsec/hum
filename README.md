@@ -24,6 +24,14 @@ transport operator.
 - **Long gaps glow warm**: where the wait since the last train is well above what
   the timetable plans, the line glows amber, then orange, then red. Tube and DLR,
   whose timetables are published. It can be turned off under Lines.
+- **Tap a train** to see where it is going, where it is now, its next stops with
+  platforms and minutes, and how close the trains in front and behind are. Trams
+  show their timetable.
+- **Map or diagram**: one button switches between the real map and a schematic with
+  straight lines and evenly spaced stations, with the same live trains. The diagram is
+  Hum's own, computed from the network data; it is not to scale.
+- **Search**: find a station by name, small typing mistakes forgiven; the map flies
+  there and opens its times. "/" opens it from a keyboard.
 - **Station times**: zoom in and tap a station for its next trains, per line and
   platform, from the same live predictions (no extra request to the data
   provider). Tram stops list the next trams from the timetable. Tube and

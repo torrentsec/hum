@@ -91,6 +91,17 @@ body {
   gap: 0.5rem;
 }
 
+/* The smallest phones: all four buttons still fit in a row. */
+@media (max-width: 24rem) {
+  .controls {
+    gap: 0.3rem;
+  }
+
+  .controls button {
+    padding-inline: 0.7rem;
+  }
+}
+
 @media (max-width: 56rem) {
   #status {
     top: calc(var(--top) + var(--button) + 0.5rem);
@@ -177,8 +188,9 @@ body {
   color: #a5c4e0;
 }
 
-/* The Lines panel: a non-modal popover below the buttons; the map stays usable. */
-#lines-panel {
+/* The Lines and Search panels: non-modal popovers below the buttons; the map stays usable. */
+#lines-panel,
+#search-panel {
   inset: calc(var(--top) + var(--button) + 0.5rem) auto auto var(--left);
   margin: 0;
   inline-size: min(17rem, calc(100vw - 1.5rem));
@@ -225,6 +237,8 @@ body {
   block-size: 4px;
   border-radius: 2px;
   background: var(--line);
+  /* A black line's stroke has a light edge, as on the map. */
+  box-shadow: 0 0 0 1px var(--edge-line, transparent);
 }
 
 /* Unticked: the stroke and name fade, as the line does on the map. */
@@ -261,9 +275,9 @@ body {
   }
 }
 
-/* The station sheet (SPEC §11): non-modal, a panel at the right on wide screens and a
+/* The station sheet and the train card (SPEC §11): non-modal, a panel at the right on wide screens and a
    sheet along the bottom on narrow ones, clear of the buttons; the map stays usable. */
-#station {
+.sheet {
   position: fixed;
   z-index: 5; /* above the map's own controls */
   inset: calc(var(--top) + var(--button) + 0.5rem) var(--left) auto auto;
@@ -275,12 +289,12 @@ body {
 }
 
 /* The name and lines stay put; the times scroll under them. */
-#station[open] {
+.sheet[open] {
   display: flex;
   flex-direction: column;
 }
 
-.station-scroll {
+.sheet-scroll {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow: auto;
@@ -290,7 +304,7 @@ body {
 /* Narrow screens: along the bottom, just above the credits (their height is measured into
    --credits), which stay in view. */
 @media (max-width: 40rem) {
-  #station {
+  .sheet {
     inset: auto 0 var(--credits, 0px);
     inline-size: 100%;
     max-inline-size: none;
@@ -363,16 +377,137 @@ body {
   color: var(--text);
 }
 
-#station .busy {
+.sheet .busy {
   margin: 0 0 0.6rem;
   color: #e6edf3;
   font-size: 13px;
 }
 
-#station .note {
+.panel .note {
   margin: 0.5rem 0 0;
   color: var(--text);
   font-size: 12px;
+}
+
+/* The train card: its line, where it is, then its stops, each a button to its station. */
+.train-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.35rem;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.where {
+  margin: 0 0 0.6rem;
+  color: #e6edf3;
+}
+
+.stops {
+  margin: 0;
+  padding: 0.3rem 0;
+  border-block: 1px solid var(--edge);
+  list-style: none;
+}
+
+.stops:empty {
+  display: none;
+}
+
+.panel .stops button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  inline-size: 100%;
+  padding: 0.3rem 0.4rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 14px;
+  text-align: start;
+}
+
+.panel .stops button:hover,
+#search-results li[aria-selected='true'] {
+  background: rgb(122 162 201 / 0.16);
+  color: #e6edf3;
+}
+
+.stops small {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.stops .when {
+  flex: none;
+  color: #e6edf3;
+  font-variant-numeric: tabular-nums;
+}
+
+.gaps {
+  margin: 0.6rem 0 0;
+  font-size: 13px;
+}
+
+/* Search: 16 px text, or iOS zooms the page in when the box takes focus. */
+#search-label {
+  color: #e6edf3;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+#search-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+  color: #e6edf3;
+  font:
+    16px/1.3 system-ui,
+    sans-serif;
+}
+
+#search-results {
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#search-results:empty,
+#search-none:empty {
+  display: none;
+}
+
+#search-results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-block-size: 2.25rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ticks {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+
+.ticks .bar {
+  inline-size: 0.6rem;
+}
+
+@media (pointer: coarse) {
+  #search-results li {
+    min-block-size: 2.75rem;
+  }
 }
 
 /* About: modal, centred, readable line length. */

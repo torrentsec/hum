@@ -168,9 +168,22 @@ closedby="any">` opened by `command="show-modal"`: what the dots are, trams from
         trains ending there read "Terminates here". Seen on `cf-poll`: the Elizabeth line track
         spikes up to the Liverpool Street Elizabeth line stop's dot (its geometry passes
         through the stop point, about 130 m off the line); a geometry fix for later.
+  - [x] Train card and station search (Daniel, 2026-12-22; SPEC §11): tap a dot for its
+        destination and branch, place, every predicted stop with platform, and the gaps in
+        front and behind; the DO answers `{"type":"train","id"}` from the predictions it
+        already holds (`poll/train.ts`), trams from `tramJourney`. Search is a popover
+        combobox over the station complexes with typo tolerance (`ui/find.ts`). Clicks go
+        through `ui/pick.ts` (train or station, one sheet at a time). Checked against live
+        data locally at 1280×800 and iPhone 13: Northern, DLR and tram cards, no console
+        errors.
+  - [x] Diagram view and a visible Northern line (Daniel, 2026-12-22: "toggle between this
+        actual map and the standard tfl map"; SPEC §6.6, §11): the official diagram is
+        copyright and off limits under the branding rule, so Hum computes its own schematic
+        (`build:diagram`, annealing on a grid, 12 KB gzipped). Coordinates are swapped in
+        place, so trains, gaps, cards and search work on both. Northern: black with a light edge.
   - [ ] Next in Phase 4: overlays B5, B1, B3 (needs NR lift credentials for its NR half; B4
         needs Darwin); B2's halo layer on the map (snapshot `busy`); heat's EWMA of observed
-        gaps (Phase 2b). Opening a station from the keyboard (map features take no focus yet).
+        gaps (Phase 2b). Opening a station from the keyboard: done through Search.
   - [ ] Heat follow-ups seen on `cf-poll` (Sunday): Circle seen at 62 % and H&C at 132 % with
         the Circle's north side held back, so shared-track trains may be credited to the wrong
         line; Piccadilly Turnham Green ↔ Acton Town glows level 3 most of the day (trains run

@@ -6,6 +6,7 @@ import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { heatGeoJson, HEAT_COLOURS, type Heat } from './live/heat.ts';
 import { linesGeoJson, linksGeoJson, stationsGeoJson } from './lines.ts';
 import { COLOURS } from './style.ts';
+import type { View } from './ui/view.ts';
 
 const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...number[]] => [
   'interpolate',
@@ -14,12 +15,27 @@ const zoomed = (...stops: number[]): ['interpolate', ['linear'], ['zoom'], ...nu
   ...stops,
 ];
 
+/** Line widths per view: the diagram's lines are bolder, as it has no map under them. */
+const CORE_WIDTH = {
+  map: zoomed(9, 1.1, 12, 2, 15, 4),
+  diagram: zoomed(9, 1.2, 11, 2.6, 13, 5, 15, 8),
+};
+const EDGE_WIDTH = {
+  map: zoomed(9, 2.6, 12, 4.2, 15, 6.8),
+  diagram: zoomed(9, 2.4, 11, 4.4, 13, 7.4, 15, 11),
+};
+
 /** Line opacities, shown and hidden by the line filter (SPEC §11): a hidden line stays as a faint trace. */
 const OPACITY = {
   'line-glow': { shown: 0.3, hidden: 0 },
   'line-heat': { shown: 0.85, hidden: 0 },
+  'line-edge': { shown: 0.9, hidden: 0.08 },
   'line-core': { shown: 0.95, hidden: 0.12 },
 } as const;
+
+const STATION_OPACITY = zoomed(11, 0.35, 14, 0.7);
+const STATION_RADIUS = zoomed(11, 1.2, 14, 2.8, 16, 4);
+const STATION_DIAGRAM = zoomed(8, 0.8, 10, 1.6, 12, 3.2, 15, 5.5);
 
 /** A paint value for a layer's opacity: one number when no line is hidden. */
 export function lineOpacity(
@@ -33,7 +49,7 @@ export function lineOpacity(
 
 /** Fades the hidden lines' track; their trains are left out by the live layer. */
 export function setHiddenLines(map: MapLibreMap, hidden: readonly string[]): void {
-  for (const layer of ['line-glow', 'line-heat', 'line-core'] as const) {
+  for (const layer of ['line-glow', 'line-heat', 'line-edge', 'line-core'] as const) {
     if (map.getLayer(layer))
       map.setPaintProperty(layer, 'line-opacity', lineOpacity(layer, hidden));
   }
@@ -49,6 +65,36 @@ export function setHeat(map: MapLibreMap, net: NetworkFile, heat: Heat): void {
 export function showHeat(map: MapLibreMap, on: boolean): void {
   if (map.getLayer('line-heat'))
     map.setLayoutProperty('line-heat', 'visibility', on ? 'visible' : 'none');
+}
+
+/** Redraws everything after the network's coordinates changed, dressed for the view (SPEC §11). */
+export function drawView(map: MapLibreMap, net: NetworkFile, view: View): void {
+  const diagram = view === 'diagram';
+  const set = (id: string, data: Parameters<GeoJSONSource['setData']>[0]): void => {
+    void map.getSource<GeoJSONSource>(id)?.setData(data);
+  };
+  set('hum-lines', linesGeoJson(net));
+  set('hum-stations', stationsGeoJson(net));
+  set('hum-station-links', linksGeoJson(net));
+  // The streets and the river are of the real map only.
+  for (const layer of map.getStyle().layers)
+    if ('source' in layer && layer.source === 'openmaptiles')
+      map.setLayoutProperty(layer.id, 'visibility', diagram ? 'none' : 'visible');
+  map.setPaintProperty('line-core', 'line-width', CORE_WIDTH[view]);
+  map.setPaintProperty('line-edge', 'line-width', EDGE_WIDTH[view]);
+  map.setLayerZoomRange('station', diagram ? 8 : 11, 24);
+  map.setPaintProperty('station', 'circle-opacity', diagram ? 0.85 : STATION_OPACITY);
+  map.setPaintProperty('station', 'circle-radius', diagram ? STATION_DIAGRAM : STATION_RADIUS);
+  map.setLayerZoomRange('station-name', diagram ? 10.2 : 13.5, 24);
+  // Names go wherever there is room round a stop on the diagram, below it on the map.
+  map.setLayoutProperty(
+    'station-name',
+    'text-variable-anchor',
+    diagram ? ['top-left', 'bottom-left', 'top-right', 'bottom-right', 'left', 'right'] : undefined,
+  );
+  map.setLayoutProperty('station-name', 'text-radial-offset', diagram ? 0.8 : undefined);
+  map.setPaintProperty('station-name', 'text-color', diagram ? '#b4bec9' : '#8b949e');
+  map.setLayoutProperty('station-name', 'text-justify', diagram ? 'auto' : undefined);
 }
 
 export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
@@ -95,6 +141,19 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
       'line-opacity': OPACITY['line-heat'].shown,
     },
   });
+  // A black line would vanish on the dark map: a light edge on both sides of it.
+  map.addLayer({
+    id: 'line-edge',
+    type: 'line',
+    source: 'hum-lines',
+    filter: ['!=', ['get', 'edge'], ''],
+    layout: lineLayout,
+    paint: {
+      'line-color': ['get', 'edge'],
+      'line-width': EDGE_WIDTH.map,
+      'line-opacity': OPACITY['line-edge'].shown,
+    },
+  });
   map.addLayer({
     id: 'line-core',
     type: 'line',
@@ -102,7 +161,7 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
     layout: lineLayout,
     paint: {
       'line-color': ['get', 'colour'],
-      'line-width': zoomed(9, 1.1, 12, 2, 15, 4),
+      'line-width': CORE_WIDTH.map,
       'line-opacity': OPACITY['line-core'].shown,
     },
   });
@@ -144,8 +203,8 @@ export function addNetworkLayers(map: MapLibreMap, net: NetworkFile): void {
     minzoom: 11,
     paint: {
       'circle-color': '#c9d1d9',
-      'circle-opacity': zoomed(11, 0.35, 14, 0.7),
-      'circle-radius': zoomed(11, 1.2, 14, 2.8, 16, 4),
+      'circle-opacity': STATION_OPACITY,
+      'circle-radius': STATION_RADIUS,
     },
   });
   map.addLayer({

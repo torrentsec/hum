@@ -40,9 +40,11 @@ export {
   loadTrams,
   londonTime,
   scheduledTrams,
+  tramJourney,
   tramsAt,
   type LondonTime,
   type TramCall,
+  type TramJourney,
   type TramTimetable,
 } from './trams.ts';
 export { complexes, complexOf, REACHES, type Complex, type Complexes } from './complexes.ts';

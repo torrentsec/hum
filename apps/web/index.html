@@ -16,11 +16,36 @@
     <p id="status" role="status"></p>
 
     <div class="controls">
+      <button type="button" id="search-button" popovertarget="search-panel" hidden>Search</button>
       <button type="button" id="lines-button" popovertarget="lines-panel" hidden>
         <span>Lines</span> <span id="lines-count" class="count"></span>
       </button>
+      <button type="button" id="view-button" hidden>Diagram</button>
       <button type="button" command="show-modal" commandfor="about">About</button>
     </div>
+
+    <dialog id="search-panel" class="panel" popover aria-labelledby="search-label">
+      <div class="panel-head">
+        <label id="search-label" for="search-input">Find a station</label>
+        <button type="button" popovertarget="search-panel" popovertargetaction="hide">Close</button>
+      </div>
+      <input
+        id="search-input"
+        type="search"
+        role="combobox"
+        aria-expanded="false"
+        aria-autocomplete="list"
+        aria-controls="search-results"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+        enterkeyhint="go"
+        placeholder="Station name"
+        autofocus
+      />
+      <ul id="search-results" role="listbox" aria-label="Stations"></ul>
+      <p id="search-none" class="note" role="status"></p>
+    </dialog>
 
     <dialog id="lines-panel" class="panel" popover aria-labelledby="lines-title">
       <div class="panel-head">
@@ -41,16 +66,30 @@
       <div id="lines-list"></div>
     </dialog>
 
-    <dialog id="station" class="panel" aria-labelledby="station-title">
+    <dialog id="station" class="panel sheet" aria-labelledby="station-title">
       <div class="panel-head">
         <h2 id="station-title" aria-live="polite"></h2>
         <button type="button" id="station-close">Close</button>
       </div>
       <ul id="station-lines" class="station-lines" aria-label="Lines"></ul>
       <p id="station-busy" class="busy" hidden></p>
-      <div class="station-scroll">
+      <div class="sheet-scroll">
         <div id="station-board"></div>
         <p id="station-note" class="note"></p>
+      </div>
+    </dialog>
+
+    <dialog id="train" class="panel sheet" aria-labelledby="train-title">
+      <div class="panel-head">
+        <h2 id="train-title" aria-live="polite"></h2>
+        <button type="button" id="train-close">Close</button>
+      </div>
+      <p id="train-line" class="train-line"></p>
+      <p id="train-where" class="where"></p>
+      <div class="sheet-scroll">
+        <ol id="train-stops" class="stops" aria-label="Next stops"></ol>
+        <p id="train-gaps" class="gaps" hidden></p>
+        <p id="train-note" class="note"></p>
       </div>
     </dialog>
 
@@ -80,6 +119,14 @@
         warm: amber, then orange, then red as the wait grows. This covers the tube and the DLR,
         whose timetables are published; stretches the live data does not show stay dark. You can
         turn it off under Lines.
+      </p>
+      <p>
+        Diagram redraws the network as straight lines with evenly spaced stations, with the same
+        live trains. It is Hum's own drawing, and not to scale.
+      </p>
+      <p>
+        Tap a train to see where it is going, its next stops and how close the trains in front and
+        behind are. Search finds a station by name.
       </p>
       <p>
         Zoom in and tap a station for its next trains, from the same live predictions; trams there

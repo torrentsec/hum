@@ -642,3 +642,39 @@ describe('live station busyness in the slices (§13.2)', () => {
     expect(p.health().crowd).toMatchObject({ has: 0, none: 0 });
   });
 });
+
+describe('train card (§11)', () => {
+  it("serves every train's journey under the id on the map, with no extra request", async () => {
+    const start = W0 * WINDOW_MS + 1_000;
+    const p = Poller.create(net, start);
+    const log: string[] = [];
+    const { merged, end } = await run(p, tfl(log), start, 3);
+    const requests = log.length;
+    const { t: tuples } = JSON.parse(merged[2]?.snap ?? '{}') as { t: number[][] };
+    expect(tuples.length).toBeGreaterThan(100);
+    let listed = 0;
+    let onward = 0;
+    let gaps = 0;
+    for (const [id = -1, line = -1, seg = -1] of tuples) {
+      const c = p.train(id, end);
+      expect(c).toMatchObject({ id, live: true, line: net.lines[line]?.id });
+      if (!c || c.stops.length === 0) continue;
+      listed++;
+      expect(c.stops.map((s) => s.eta)).toEqual(c.stops.map((s) => s.eta).sort((a, b) => a - b));
+      const to = net.stations[net.segments[seg]?.to ?? -1]?.id;
+      if (c.stops.some((s) => s.id === to)) onward++;
+      if (c.ahead !== null || c.behind !== null) gaps++;
+      expect(c.ahead ?? 60).toBeGreaterThan(0);
+      expect(c.behind ?? 60).toBeGreaterThan(0);
+    }
+    // Trains held at a terminus or not listed this poll have no stops; nearly all others do.
+    expect(listed / tuples.length).toBeGreaterThan(0.85);
+    expect(onward / listed).toBeGreaterThan(0.9);
+    expect(gaps / listed).toBeGreaterThan(0.6);
+    expect(log).toHaveLength(requests);
+    expect(p.train(9_999_999, end)).toBeNull();
+    // Predictions gone stale: the train is known, its times are not shown.
+    const old = p.train(tuples[0]?.[0] ?? -1, end + 4 * 60_000);
+    expect(old).toMatchObject({ live: false, stops: [] });
+  });
+});

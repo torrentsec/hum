@@ -113,6 +113,7 @@ live train (§4.3). The interim logger (Q8) is the first piece of `services/inge
 | `GET /snapshot`        | DO      | latest full snapshot JSON; `ETag: <seq>`; edge-cached 5 s                                                                    |
 | `POST /ingest`         | DO      | services/ingest only: `Authorization: Bearer <INGEST_TOKEN>`, constant-time compare, ≤ 256 KB; envelope below                |
 | `GET /station/:naptan` | DO      | next trains at one station from the DO's latest predictions (§11, station sheet; also on the socket); never an upstream call |
+| `GET /train/:id`       | DO      | one train's journey by its map id, from the same predictions (§11, train card; also on the socket); never an upstream call   |
 | `GET /health`          | DO      | last push and its age, train counts per mode, sockets, upstream and `obs` health as reported by ingest (§14)                 |
 | everything else        | Worker  | 404. The web app is on Cloudflare Pages (§15 C2) and names this Worker in `VITE_LIVE_URL` at build time                      |
 
@@ -882,6 +883,20 @@ geometry (polylines as flat `[lon,lat,…]` arrays). Budget: ≤ 300 KB gzipped 
 TfL + NR together. If exceeded, switch geometry to an encoded-polyline string.
 The client builds MapLibre GeoJSON from it at runtime (no second copy).
 
+### 6.6 The diagram
+
+`build:diagram` → `diagram.v1.json`: a schematic computed from `network.v1.json`
+only (`src/schematic.ts`, `src/diagram.ts`; seeded, so repeatable; about a minute).
+Stops of one complex are one point. Junctions (where tracks meet, end or change lines)
+sit on a grid, starting from their real places with distances from the centre squeezed
+logarithmically; the stations between two junctions are spaced evenly along one line with at most one
+45° bend. Simulated annealing over junction moves, bend choices and row/column slides
+minimises bends, lines turning at junctions, crossings and overlaps, uneven spacing,
+and drift from the real compass direction. Lines on the same track are drawn side by
+side, keeping sides from one chain to the next. The file has the network's indexes: a
+`[lon, lat]` per station, and a geometry per line and station pair. Rebuild it after `build:tfl`; a test
+fails when its network hash is old.
+
 ## 7. National Rail (Phase 3)
 
 ### 7.1 The NR side of services/ingest
@@ -1177,6 +1192,46 @@ platform, dest, ends, eta, at }], busy }`, `id` the stop asked about (an older
       30 s while the sheet is open and the tab visible. CORS as `/snapshot`.
       A path that is not `/station/` and 4–20 letters or digits: 404 from the
       Worker; an id not on the network: 404 from the DO.
+  - **Train card** (Phase 4, Daniel, 2026-12-22): tapping or clicking a train's dot
+    opens a sheet like the station's, one open at a time, with the dot ringed. The
+    nearest dot within 14 px wins; against a station dot the train wins unless the
+    station is more than 4 px nearer (a train standing at a station covers it).
+    - It shows: "To Morden via Bank", the line, where it is, **every stop it is
+      predicted at** with platform and minutes (each a button to that station's
+      sheet), the gaps to the trains in front and behind, and the data's time. A
+      place that is a guess says so (flags stale, uncertain), and so does a train
+      that has gone. "Where" is the feed's `currentLocation` only when it is about
+      the stretch the dot is on (✅ it can lag a stop behind the predictions, Northern
+      2026-12-22), else worked out from the dot.
+    - **Data**: `{"type":"train","id"}` on the live socket (at most one a second),
+      with `GET /train/:id` as for the station sheet: `{ id, now, live, line, at,
+dest, via, stops: [{ id, platform, eta }], ahead, behind }`, asked again every
+      30 s. The DO chains only that train's own listings again (`buildTrips`, so the
+      trip has the key the tracker kept). `via` comes from `towards` ("CX" reads
+      Charing Cross). `ahead` and `behind` are seconds between trains of the same line
+      at the same platform: behind at its next stop, in front at the first stop ahead
+      that still lists another train sooner. Null when none is listed.
+    - A tram's card comes from the timetable (`tramJourney`), with no request, and
+      says so. Not shown because not published: how full a train is, and lateness.
+  - **Diagram view** (Phase 4, Daniel, 2026-12-22): a "Diagram" / "Map" button
+    switches between the real map and Hum's own schematic (§6.6), with the same live
+    trains, gaps, filter, cards and search. It swaps the network's coordinates in
+    place (`ui/view.ts`), so everything drawn from them follows; the streets are
+    hidden, lines are bolder, dots paler, names start at zoom 10.2. The station nearest the
+    middle stays in the middle; an overview goes to the other view's overview. It is in
+    the address as `view=diagram`. The file (12 KB gzipped) loads on first use.
+    The operator's own diagram is **not** used, traced or imitated station for station: it is
+    copyright and needs a licence, and would suggest an official app (§9, branding).
+  - **Dark lines**: the Northern line keeps its official black and gets a light edge on
+    both sides (map, diagram and lists), as black alone vanished on the dark map
+    (Daniel, 2026-12-22).
+  - **Search** (Phase 4, Daniel, 2026-12-22): a "Search" button (or "/") opens a
+    popover with a station name box (a combobox: arrows, Enter, tap). It searches
+    the station complexes, so Liverpool Street is one result, ignoring case,
+    punctuation and word order; if nothing fits, one mistake is forgiven from 4
+    letters, two from 8. At most 8 results, each with its lines' colours. Picking one
+    flies to zoom 14.5 (12.2 on the diagram) and opens its sheet. All in the browser: no request. It is also
+    the keyboard's way to a station.
 - **Overnight (Phase 5)**: Night Tube / Night Overground patterns only; calm
   "quiet" state when the feed is empty.
 
